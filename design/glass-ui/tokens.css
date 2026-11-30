@@ -1,0 +1,163 @@
+/*
+ * glass-ui: tokens y recetas del estilo "glass" cálido sobre foto.
+ * Úsalo SIN React para llevar la misma estética a una web estática, a Next, a Vite, etc.
+ * Los valores son los mismos de src/glassy-dashboard.tsx (la fuente de verdad visual).
+ * Si cambias un valor, cámbialo también allá (y viceversa).
+ *
+ * Uso mínimo:
+ *   <div class="gd-app" data-theme="light">   (o "dark")
+ *     <img class="gd-background" src="/mi-foto.jpg" alt="">
+ *     <section class="glass-panel">...</section>
+ *   </div>
+ *
+ * Fuente: Manrope Variable (npm i @fontsource-variable/manrope y `import "@fontsource-variable/manrope"`).
+ */
+
+.gd-app {
+  /* tinta y líneas */
+  --gd-ink: #25201e;
+  --gd-muted: #423731;
+  --gd-line: rgb(74 49 33 / 15%);
+  --gd-grid: rgb(74 49 33 / 19%);
+  /* vidrio: borde, brillo, marcos */
+  --gd-rim: rgb(255 253 246 / 51%);
+  --gd-edge-light: rgb(255 254 247 / 84%);
+  --gd-edge-shade: rgb(57 40 28 / 19%);
+  --gd-gloss: rgb(255 251 242 / 45%);
+  --gd-frame: rgb(247 234 219 / 23%);
+  --gd-rail: rgb(241 222 206 / 48%);
+  --gd-card: rgb(250 242 232 / 46%);
+  --gd-card-light: rgb(255 251 245 / 34%);
+  --gd-raised: rgb(255 249 243 / 81%);
+  --gd-inner: rgb(255 250 245 / 37%);
+  --gd-surface: #f6ece2;
+  --gd-track: rgb(81 49 32 / 14%);
+  /* acciones */
+  --gd-primary: #261e1b;
+  --gd-primary-ink: #fffaf5;
+  --gd-pick: #fff9f3;
+  --gd-pick-ink: #241b17;
+  /* semánticos */
+  --gd-coral: #a43c27;
+  --gd-teal: #09644f;
+  --gd-ochre: #996300;
+  --gd-graph-ink: #40332d;
+  --gd-focus: #194b48;
+  --gd-dark-shadow: 35 21 14;
+  /* desenfoque del panel principal (0 a 36px) */
+  --gd-panel-frost: 12px;
+
+  position: relative;
+  isolation: isolate;
+  min-block-size: 100svh;
+  background: #ab8e76;
+  color: var(--gd-ink);
+  color-scheme: light;
+  font-family: "Manrope Variable", Manrope, system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.gd-app[data-theme="dark"] {
+  --gd-ink: #fff6e9;
+  --gd-muted: #e5d5c7;
+  --gd-line: rgb(243 221 198 / 19%);
+  --gd-grid: rgb(243 221 198 / 19%);
+  --gd-rim: rgb(255 236 212 / 31%);
+  --gd-edge-light: rgb(255 242 225 / 49%);
+  --gd-edge-shade: rgb(11 6 5 / 30%);
+  --gd-gloss: rgb(255 237 213 / 13%);
+  --gd-frame: rgb(42 31 29 / 52%);
+  --gd-rail: rgb(45 32 30 / 59%);
+  --gd-card: rgb(47 36 34 / 53%);
+  --gd-card-light: rgb(106 88 81 / 30%);
+  --gd-raised: rgb(80 67 61 / 82%);
+  --gd-inner: rgb(78 61 56 / 49%);
+  --gd-surface: #3b302c;
+  --gd-track: rgb(245 226 212 / 16%);
+  --gd-primary: #f3ddca;
+  --gd-primary-ink: #231a16;
+  --gd-pick: #f9eee0;
+  --gd-pick-ink: #241b17;
+  --gd-coral: #ff9177;
+  --gd-teal: #75dac0;
+  --gd-ochre: #f1be58;
+  --gd-graph-ink: #e7d9cd;
+  --gd-focus: #f9bf9b;
+  --gd-dark-shadow: 10 4 3;
+  background: #40322b;
+  color-scheme: dark;
+}
+
+/* Foto de fondo fija + velo cálido que la unifica con el vidrio */
+.gd-background, .gd-app::before {
+  position: fixed; z-index: -2; inset: 0; inline-size: 100%; block-size: 100%; pointer-events: none;
+}
+.gd-background { object-fit: cover; object-position: center 60%; filter: sepia(.22) saturate(.78) brightness(.86); }
+.gd-app[data-theme="dark"] .gd-background { filter: sepia(.15) saturate(.75) brightness(.61); }
+.gd-app::before {
+  content: ""; z-index: -1;
+  background: linear-gradient(116deg, rgb(73 48 37 / 35%), transparent 43%, rgb(162 101 63 / 24%) 76%, transparent 100%),
+    linear-gradient(0deg, rgb(53 33 25 / 34%), transparent 58%);
+}
+
+/* Receta 1: panel de vidrio (tarjetas, métricas, columnas de tablero) */
+.glass-panel {
+  min-inline-size: 0;
+  border: 1px solid var(--gd-rim);
+  border-radius: 20px;
+  padding: 15px 16px;
+  background: linear-gradient(144deg, var(--gd-card-light), transparent 66%), var(--gd-card);
+  box-shadow: inset 0 1px 1px var(--gd-edge-light), inset 0 -1px 1px var(--gd-edge-shade), 0 6px 18px rgb(var(--gd-dark-shadow) / 9%);
+}
+
+/* Receta 2: escenario grande (contenedor principal), con desenfoque del fondo */
+.glass-stage {
+  color: var(--gd-ink);
+  border: 1px solid var(--gd-rim);
+  border-radius: 34px;
+  background:
+    linear-gradient(148deg, var(--gd-gloss), transparent 19% 77%, color-mix(in srgb, var(--gd-gloss) 48%, transparent)),
+    var(--gd-frame);
+  box-shadow: inset 1px 1px 1px var(--gd-edge-light), inset -1px -1px 1px var(--gd-edge-shade),
+    inset 0 0 7px var(--gd-gloss),
+    0 1px 3px rgb(var(--gd-dark-shadow) / 17%), 0 22px 72px rgb(var(--gd-dark-shadow) / 22%);
+  backdrop-filter: blur(var(--gd-panel-frost, 12px)) saturate(1.24);
+  -webkit-backdrop-filter: blur(var(--gd-panel-frost, 12px)) saturate(1.24);
+}
+
+/* Receta 3: barra / dock / píldora flotante */
+.glass-pill {
+  border: 1px solid var(--gd-rim);
+  border-radius: 999px;
+  background: linear-gradient(165deg, var(--gd-gloss), transparent 32% 73%, var(--gd-gloss)), var(--gd-rail);
+  box-shadow: inset 1px 1px 1px var(--gd-edge-light), inset -1px -1px 1px var(--gd-edge-shade),
+    inset 0 -2px 5px var(--gd-gloss), 0 7px 20px rgb(var(--gd-dark-shadow) / 17%);
+  backdrop-filter: blur(15px) saturate(1.35);
+  -webkit-backdrop-filter: blur(15px) saturate(1.35);
+}
+
+/* Botones */
+.glass-btn-primary, .glass-btn-secondary {
+  display: inline-flex; justify-content: center; align-items: center; gap: 7px;
+  min-block-size: 44px; padding: 7px 14px; border-radius: 999px; border: 1px solid transparent;
+  font: inherit; font-size: 11.5px; font-weight: 790; line-height: 1.2; cursor: pointer;
+}
+.glass-btn-primary { background: var(--gd-primary); color: var(--gd-primary-ink); }
+.glass-btn-secondary { background: var(--gd-raised); border-color: var(--gd-rim); color: var(--gd-ink); }
+.glass-btn-primary:hover { filter: brightness(1.17); }
+.glass-btn-secondary:hover { background: var(--gd-surface); }
+.gd-app :where(button, a, input, select):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 3px; }
+
+/* Accesibilidad: sin movimiento, sin transparencia, alto contraste y colores forzados */
+@media (prefers-reduced-motion: reduce) {
+  .gd-app *, .gd-app *::before, .gd-app *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .glass-panel, .glass-stage, .glass-pill { background: var(--gd-surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+@media (forced-colors: active) {
+  .gd-app { --gd-ink: CanvasText; --gd-muted: CanvasText; --gd-focus: Highlight; --gd-surface: Canvas; }
+  .glass-panel, .glass-stage, .glass-pill { border: 1px solid CanvasText; }
+}
