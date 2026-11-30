@@ -15,6 +15,9 @@ const ignores = [
   // repo (campolac-os.html, sw.js, etc.) — no pertenecen a ningún workspace
   // de este monorepo y no están escritos contra este toolchain.
   'sw.js',
+  // Biblioteca de estilos reutilizable (se copia a otros proyectos; no es un workspace
+  // y tiene su propio toolchain React/TSX). Ver design/glass-ui/README.md.
+  'design/**',
 ];
 
 /**
