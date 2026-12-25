@@ -1,6 +1,6 @@
 # Autix Nota
 
-Facturación electrónica y caja para cualquier negocio en Chile. Fase 1: base de datos, lógica y emisión. La interfaz es la Fase 2.
+Facturación electrónica y caja para cualquier negocio en Chile. Base de datos, lógica, emisión y app web.
 
 ```
 App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura -> SII
@@ -15,6 +15,8 @@ App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura
 | `n8n/nota-1-api.json` | Workflow del webhook `/webhook/autix-nota` |
 | `n8n/nota-2-cola.json` | Workflow programado |
 | `n8n/generar.py` | Genera los dos JSON. Editar aquí, no en los JSON |
+| `app/` | App web instalable en el celular, sin dependencias ni compilación |
+| `test/servidor.py` | Servidor de desarrollo: la app con una base local y OpenFactura simulado |
 | `test/probar.py` | Pruebas, en una base descartable |
 
 ## Instalación
@@ -33,6 +35,14 @@ Para agregar otro negocio, en la base `nota`:
 SELECT nota.crear_negocio('Mi negocio', 'correo@ejemplo.cl', 'clave-de-10-o-mas', 'pro');
 ```
 
+## App
+
+En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/nota/app`, tipo Dockerfile, puerto 80. La dirección del webhook está en la primera línea de `app/app.js` y en la política de seguridad de `app/index.html`: si cambia, se cambia en los dos.
+
+- Si se corta la conexión al emitir, la app guarda el envío y lo repite con la misma clave: recupera el documento ya emitido en vez de duplicarlo.
+- El total que se ve antes de emitir usa la misma aritmética entera que `nota.emitir`. Si se toca una, se toca la otra.
+- La sesión dura 30 días y se guarda en el navegador.
+
 ## API
 
 `POST /webhook/autix-nota` con `{ "accion": "...", "token": "...", "datos": { } }`. Responde `{ ok, data | documento | token }` o `{ ok: false, error, mensaje }`; `mensaje` se puede mostrar tal cual.
@@ -40,6 +50,7 @@ SELECT nota.crear_negocio('Mi negocio', 'correo@ejemplo.cl', 'clave-de-10-o-mas'
 | Acción | Datos |
 |---|---|
 | `login` / `logout` / `yo` | `email`, `clave` / — / — |
+| `clave_cambiar` | `actual`, `nueva` (10 a 72). Cierra la sesión en los otros equipos |
 | `conectar` | `apikey`, `ambiente` (`desarrollo` o `produccion`). Carga los datos del emisor |
 | `buscar_rut` | `rut`. Autocompleta un cliente |
 | `clientes` / `cliente_guardar` / `cliente_borrar` | `q` / `rut`, `razon_social`, `giro`, `direccion`, `comuna`, `email`, `telefono` / `id` |

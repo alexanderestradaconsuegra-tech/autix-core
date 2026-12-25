@@ -71,6 +71,14 @@ if LOCAL:
     ver('inyección SQL inofensiva', api('clientes', t, q="' or 1=1; drop table nota.clientes; --")['data'] == [])
     ver('dato mal formado no rompe', api('pagar', t, id='zzz')['error'] == 'formato')
 
+    mail, t = negocio()
+    otra = api('login', email=mail, clave='clave-larga-123')['token']
+    ver('cambiar clave exige la actual', api('clave_cambiar', t, actual='no', nueva='otra-clave-456')['error'] == 'credenciales')
+    ver('cambiar clave rechaza una corta', api('clave_cambiar', t, actual='clave-larga-123', nueva='corta')['error'] == 'clave')
+    ver('cambiar clave', api('clave_cambiar', t, actual='clave-larga-123', nueva='otra-clave-456')['ok'])
+    ver('cierra los otros equipos y no este', api('yo', otra).get('error') == 'sesion' and api('yo', t)['ok'])
+    ver('la clave anterior deja de servir', api('login', email=mail, clave='clave-larga-123')['error'] == 'credenciales' and api('login', email=mail, clave='otra-clave-456')['ok'])
+
     print('--- RUT')
     for x, e in [('76.430.498-5', '76430498-5'), ('66666666-6', '66666666-6'), ('76430498-4', ''), ('abc', '')]:
         ver(f'rut {x}', sql("select coalesce(nota.rut(:'r'),'')", r=x) == e)

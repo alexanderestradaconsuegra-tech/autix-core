@@ -271,6 +271,12 @@ BEGIN
   WHEN 'yo' THEN
     r := json_build_object('email', u.email, 'rol', u.rol, 'negocio', n.nombre, 'plan', n.plan, 'ambiente', n.ambiente,
       'conectado', n.apikey_cif IS NOT NULL, 'rut', n.rut, 'razon_social', n.razon_social);
+  WHEN 'clave_cambiar' THEN
+    IF crypt(left(coalesce(p->>'actual', ''), 72), u.clave_hash) <> u.clave_hash THEN PERFORM nota.falla('credenciales', 'La clave actual no es correcta.'); END IF;
+    IF length(coalesce(p->>'nueva', '')) NOT BETWEEN 10 AND 72 THEN PERFORM nota.falla('clave', 'La clave nueva debe tener entre 10 y 72 caracteres.'); END IF;
+    UPDATE nota.usuarios SET clave_hash = crypt(p->>'nueva', gen_salt('bf', 10)) WHERE id = u.id;
+    DELETE FROM nota.sesiones WHERE usuario_id = u.id AND token_hash <> digest(p_token, 'sha256');  -- cierra los otros equipos
+    r := '{}';
   WHEN 'conectar' THEN
     v := nota.txt(p, 'apikey');
     IF v !~ '^[A-Za-z0-9_-]{20,128}$' OR v IS NULL THEN PERFORM nota.falla('apikey', 'La API key no tiene un formato válido.'); END IF;
