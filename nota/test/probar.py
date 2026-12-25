@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Pruebas contra PostgreSQL real y el sandbox de OpenFactura. Usa una base descartable.
+   PGHOST=... PGPORT=... PGUSER=... PGDATABASE=... python3 test/probar.py            (simulado + sandbox)
+   ... python3 test/probar.py --sin-red | --solo-red   (se pueden correr en paralelo)"""
+import json, os, subprocess, sys, urllib.request, urllib.error, uuid, base64
+from concurrent.futures import ThreadPoolExecutor
+MAESTRA = 'm' * 40
+KEY = '928e15a2d14d4a6292345f04960f4bd3'   # key pública del sandbox, publicada en docsapi-openfactura.haulmer.com
+RED = '--sin-red' not in sys.argv
+LOCAL = '--solo-red' not in sys.argv
+n_ok = n_mal = 0
+
+def sql(q, **v):
+    a = ['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1'] + [x for k, w in v.items() for x in ('-v', f'{k}={w}')]
+    r = subprocess.run(a, input=q, capture_output=True, text=True)
+    if r.returncode: raise RuntimeError(r.stderr)
+    return r.stdout.strip()
+
+def http(h):
+    q = urllib.request.Request(h['url'], method=h['method'], headers={'apikey': h['apikey'], 'Content-Type': 'application/json'},
+        data=json.dumps(h['body']).encode() if h.get('body') else None)
+    if h.get('idem'): q.add_header('Idempotency-Key', h['idem'])
+    try:
+        with urllib.request.urlopen(q, timeout=60) as r: return r.status, json.load(r)
+    except urllib.error.HTTPError as e:
+        b = e.read()
+        try: return e.code, json.loads(b)
+        except ValueError: return e.code, None
+
+def resultado(ctx, status, body):
+    return json.loads(sql("select nota.http_resultado(:'c'::jsonb, :s, $cuerpo$" + json.dumps(body) + "$cuerpo$::jsonb)", c=json.dumps(ctx), s=status))
+
+def api(accion, token='', simular=None, **d):
+    r = json.loads(sql("select nota.api(:'a', :'t', :'d'::jsonb, :'m')", a=accion, t=token, d=json.dumps(d), m=MAESTRA))
+    if 'respuesta' in r: return r['respuesta']
+    st, b = simular(r) if simular else http(r['http'])
+    return resultado(r['ctx'], st, b)
+
+def ver(nombre, cond, extra=''):
+    global n_ok, n_mal
+    if cond: n_ok += 1
+    else: n_mal += 1
+    print('ok   ' if cond else 'FALLA', nombre, '' if cond else extra)
+
+ORG = {'rut': '76795561-8', 'razonSocial': 'HAULMER CHILE SPA', 'direccion': 'A PRAT 545 DP 2', 'cdgSIISucur': '81303347',
+       'glosaDescriptiva': 'PRODUCTOS Y SERVICIOS', 'comuna': 'Curicó', 'actividades': [{'giro': 'X', 'codigoActividadEconomica': '479100', 'actividadPrincipal': True}]}
+folio = iter(range(1000, 9999))
+emite = lambda r: (200, {'TOKEN': uuid.uuid4().hex, 'FOLIO': next(folio)})
+cae = lambda r: (0, None)
+def negocio(plan='pro', real=False):
+    mail = f'{uuid.uuid4().hex[:8]}@ejemplo.cl'
+    sql("select nota.crear_negocio('Prueba', :'e', 'clave-larga-123', :'p')", e=mail, p=plan)
+    t = api('login', email=mail, clave='clave-larga-123')['token']
+    r = api('conectar', t, None if real else (lambda r: (200, ORG)), apikey=KEY, ambiente='desarrollo')
+    assert r['ok'], r
+    return mail, t
+def cliente(t, **k):
+    return api('cliente_guardar', t, **{**dict(rut='76.430.498-5', razon_social='HOSTY SPA', giro='SERVICIOS DE INFORMATICA',
+        direccion='ARTURO PRAT 527', comuna='Curicó'), **k})['data']['id']
+def emitir(t, sim=emite, **k): return api('emitir', t, sim, **{'clave': uuid.uuid4().hex, **k})
+
+if LOCAL:
+    print('--- Acceso')
+    mail, t = negocio()
+    ver('sin sesión rechaza', api('resumen', 'x')['error'] == 'sesion')
+    ver('clave incorrecta', api('login', email=mail, clave='no')['error'] == 'credenciales')
+    for _ in range(4): api('login', email=mail, clave='no')
+    ver('bloquea tras 5 fallos', api('login', email=mail, clave='clave-larga-123')['error'] == 'bloqueado')
+    ver('correo inexistente responde igual', api('login', email='nadie@x.cl', clave='no')['error'] == 'credenciales')
+    ver('la API key queda cifrada', KEY not in sql("select encode(apikey_cif,'escape') from nota.negocios where apikey_cif is not null"))
+    ver('inyección SQL inofensiva', api('clientes', t, q="' or 1=1; drop table nota.clientes; --")['data'] == [])
+    ver('dato mal formado no rompe', api('pagar', t, id='zzz')['error'] == 'formato')
+
+    print('--- RUT')
+    for x, e in [('76.430.498-5', '76430498-5'), ('66666666-6', '66666666-6'), ('76430498-4', ''), ('abc', '')]:
+        ver(f'rut {x}', sql("select coalesce(nota.rut(:'r'),'')", r=x) == e)
+
+    print('--- Montos')
+    c = cliente(t)
+    r = emitir(t, tipo='factura', cliente_id=c, items=[{'nombre': 'A', 'precio': 11900}])['documento']
+    ver('factura con precio IVA incluido', (r['neto'], r['iva'], r['total'], r['tipo_dte']) == (10000, 1900, 11900, 33), r)
+    r = emitir(t, tipo='factura', cliente_id=c, items=[{'nombre': 'A', 'precio': 1000, 'incluye_iva': False, 'cantidad': 3}, {'nombre': 'B', 'precio': 500, 'afecto': False}])['documento']
+    ver('factura mixta afecto y exento', (r['neto'], r['exento'], r['iva'], r['total']) == (3000, 500, 570, 4070), r)
+    r = emitir(t, tipo='factura', cliente_id=c, items=[{'nombre': 'B', 'precio': 500, 'afecto': False}])['documento']
+    ver('solo exento pasa a factura exenta', r['tipo_dte'] == 34)
+    r = emitir(t, tipo='boleta', items=[{'nombre': 'A', 'precio': 1000}])['documento']
+    ver('boleta', (r['neto'], r['iva'], r['total'], r['tipo_dte'], r['pagado']) == (840, 160, 1000, 39, True), r)
+    ver('factura sin cliente rechaza', emitir(t, tipo='factura', items=[{'nombre': 'A', 'precio': 1}])['error'] == 'cliente')
+    ver('precio negativo rechaza', emitir(t, tipo='boleta', items=[{'nombre': 'A', 'precio': -5}])['error'] == 'items')
+
+    print('--- Aislamiento entre negocios')
+    _, t2 = negocio()
+    ver('no usa clientes ajenos', emitir(t2, tipo='factura', cliente_id=c, items=[{'nombre': 'A', 'precio': 1}])['error'] == 'cliente')
+    ver('no ve documentos ajenos', api('documentos', t2)['data'] == [])
+    ver('no paga documentos ajenos', api('pagar', t2, id=r['id'])['error'] == 'documento')
+    ver('no anula documentos ajenos', api('anular', t2, id=r['id'])['error'] == 'documento')
+
+    print('--- Duplicados, caídas y cola')
+    _, t = negocio(); c = cliente(t); IT = [{'nombre': 'A', 'precio': 11900}]
+    r1 = emitir(t, clave='k1', tipo='factura', cliente_id=c, items=IT); r2 = emitir(t, clave='k1', tipo='factura', cliente_id=c, items=IT)
+    ver('doble clic no duplica', r2.get('repetido') and r1['documento']['id'] == r2['documento']['id'])
+    with ThreadPoolExecutor(8) as p: rs = list(p.map(lambda _: emitir(t, clave='k2', tipo='boleta', items=IT), range(8)))
+    ver('8 envíos simultáneos, 1 documento', len({x['documento']['id'] for x in rs}) == 1, rs)
+    r = emitir(t, cae, tipo='factura', cliente_id=c, condicion='credito', items=IT)
+    i = r['documento']['id']
+    ver('proveedor caído: queda pendiente', r['ok'] and r['documento']['estado'] == 'pendiente')
+    def cola(): return [json.loads(x) for x in sql("select nota.cola(:'m')", m=MAESTRA).splitlines() if x]
+    ver('respeta la espera', not [x for x in cola() if x['ctx']['id'] == i])
+    sql("update nota.documentos set proximo_at = now() where id = :'i'", i=i)
+    x = [x for x in cola() if x['ctx']['id'] == i][0]
+    ver('reintenta con la misma Idempotency-Key', x['http']['idem'] == i)
+    resultado(x['ctx'], 400, {'error': {'code': 'OF-06', 'message': 'ya emitido', 'details': [{'field': 'token', 'issue': 'tok9'}]}})
+    x = [x for x in cola() if x['ctx']['id'] == i][0]
+    ver('respuesta perdida: pide el folio', x['ctx']['que'] == 'folio' and x['http']['url'].endswith('/tok9/json'))
+    resultado(x['ctx'], 200, {'json': {'Encabezado': {'IdDoc': {'Folio': '77'}}}})
+    resultado({'que': 'estado', 'id': i}, 200, {'estado': 'Aceptado'})
+    d = [d for d in api('documentos', t, por_cobrar=True)['data'] if d['id'] == i][0]
+    ver('folio recuperado y aceptado', (d['folio'], d['estado']) == (77, 'aceptado'), d)
+    r = emitir(t, cae, tipo='boleta', items=IT)['documento']['id']
+    sql("update nota.documentos set primer_intento_at = now() - interval '23 hours 5 minutes' where id = :'i'", i=r)
+    resultado({'que': 'emision', 'id': r}, 503, None)
+    ver('tras 23 h pasa a revisar', sql("select estado from nota.documentos where id = :'i'", i=r) == 'revisar')
+    r = emitir(t, lambda _: (400, {'error': {'code': 'OF-10', 'message': 'V', 'details': [{'field': 'IVA', 'issue': 'Monto erróneo'}]}}), tipo='boleta', items=IT)
+    ver('error de validación explicado', not r['ok'] and 'IVA: Monto erróneo' in r['mensaje'], r)
+
+    print('--- Caja')
+    _, t = negocio(); c = cliente(t)
+    f = emitir(t, tipo='factura', cliente_id=c, condicion='credito', items=IT)['documento']
+    s = api('resumen', t)['data']; ver('crédito no entra a caja', (s['entro'], s['por_cobrar']) == (0, 11900), s)
+    api('pagar', t, id=f['id']); ver('no se paga dos veces', api('pagar', t, id=f['id'])['error'] == 'documento')
+    api('movimiento_guardar', t, tipo='gasto', monto=2000, detalle='Luz')
+    s = api('resumen', t)['data']; ver('entró, salió, quedó', (s['entro'], s['salio'], s['quedo'], s['por_cobrar'], s['iva_debito']) == (11900, 2000, 9900, 0, 1900), s)
+    a = api('anular', t, emite, id=f['id'])
+    ver('anula con nota de crédito', a['documento']['tipo_dte'] == 61 and api('anular', t, emite, id=f['id']).get('repetido'))
+    s = api('resumen', t)['data']; ver('la anulación descuadra todo a cero', (s['quedo'], s['facturado'], s['iva_debito']) == (-2000, 0, 0), s)
+    _, t = negocio('gratis')
+    with ThreadPoolExecutor(8) as p: rs = list(p.map(lambda _: emitir(t, tipo='boleta', items=IT), range(8)))
+    ver('plan gratis: 5 de 8 simultáneos', sum(x['ok'] for x in rs) == 5, rs)
+
+if RED:
+    print('--- Sandbox OpenFactura (real)')
+    _, t = negocio(real=True)
+    b = api('buscar_rut', t, rut='76.430.498-5'); ver('autocompleta por RUT', b['ok'] and b['data']['razon_social'] == 'HOSTY SPA', b)
+    c = api('cliente_guardar', t, **b['data'])['data']['id']
+    M = [{'nombre': 'Servicio técnico', 'precio': 45990, 'cantidad': 2, 'descripcion': 'Mantención mensual'}, {'nombre': 'Capacitación', 'precio': 20000, 'afecto': False}]
+    hechos = []
+    for nom, k in {'factura contado': dict(tipo='factura', cliente_id=c, items=M), 'factura crédito': dict(tipo='factura', cliente_id=c, condicion='credito', items=M[:1]),
+                   'factura exenta': dict(tipo='factura', cliente_id=c, items=M[1:]), 'boleta': dict(tipo='boleta', items=M),
+                   'boleta con decimales': dict(tipo='boleta', items=[{'nombre': 'Queso kg', 'precio': 8990, 'cantidad': 0.355}]),
+                   'boleta con cliente': dict(tipo='boleta', cliente_id=c, items=M[:1]), 'boleta exenta': dict(tipo='boleta', items=M[1:])}.items():
+        r = emitir(t, None, **k); ver(f'{nom}: folio {r["documento"]["folio"]}', r['ok'] and r['documento']['folio'], r); hechos.append((nom, r))
+    for nom, r in hechos:
+        a = api('anular', t, id=r['documento']['id']); ver(f'nota de crédito de {nom}', a['ok'] and a['documento'].get('folio'), a)
+    d = hechos[0][1]['documento']['id']
+    for _ in range(4):   # el sandbox a veces responde 500 al generar el PDF
+        p = api('pdf', t, id=d)
+        if p['ok']: break
+    pdf = base64.b64decode(p['data']['pdf']) if p['ok'] else b''
+    ver('PDF', pdf[:4] == b'%PDF', p)
+    if os.environ.get('PDF'): open(os.environ['PDF'], 'wb').write(pdf)
+    h = json.loads(sql("select json_build_object('method','POST','url',nota.url_dte('desarrollo')||'/document','apikey',:'k','idem',id,'body',json_build_object('response',json_build_array('FOLIO'),'dte',dte)) from nota.documentos where id=:'i'", k=KEY, i=d))
+    st, b = http(h); ver('Idempotency-Key repetida devuelve OF-06 con token', st == 400 and b['error']['code'] == 'OF-06' and b['error']['details'][0]['field'] == 'token', (st, b))
+print(f'\n{n_ok} ok, {n_mal} fallas'); sys.exit(bool(n_mal))
