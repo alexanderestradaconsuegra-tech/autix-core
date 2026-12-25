@@ -18,7 +18,10 @@ const hoy = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago
 const sumaDias = (f, d) => { const x = new Date(f + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10); };
 const mueveMes = (m, d) => { const [a, b] = m.split('-').map(Number); return new Date(Date.UTC(a, b - 1 + d, 1)).toISOString().slice(0, 7); };
 const nombreMes = m => { const [a, b] = m.split('-').map(Number); return MESES[b - 1] + (a === Number(hoy().slice(0, 4)) ? '' : ' ' + a); };
-const dia = f => f === hoy() ? 'Hoy' : f === sumaDias(hoy(), -1) ? 'Ayer' : Number(f.slice(8)) + ' de ' + nombreMes(f.slice(0, 7)).replace(' ', ' de ');
+const fechaTxt = f => Number(f.slice(8)) + ' de ' + nombreMes(f.slice(0, 7)).replace(' ', ' de ');
+const dia = f => f === hoy() ? 'Hoy' : f === sumaDias(hoy(), -1) ? 'Ayer' : fechaTxt(f);
+// Celular chileno para wa.me: 9 dígitos que parten en 9, con o sin 56.
+const fono = t => { const m = String(t || '').replace(/\D/g, '').match(/^(?:56)?(9\d{8})$/); return m ? '56' + m[1] : ''; };
 const cantidadTxt = c => String(c).replace('.', ',');
 // Precio: el punto separa miles ("1.190" = 1190). Cantidad: punto o coma son decimales ("1.5" = 1,5).
 const leePrecio = t => { const s = String(t).replace(/[\s$.]/g, '').replace(',', '.'); return /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
@@ -70,7 +73,7 @@ const guarda = (k, v) => { try { v == null ? localStorage.removeItem('nota.' + k
 const lee = k => { try { return JSON.parse(localStorage.getItem('nota.' + k)); } catch { return null; } };
 const vacio = () => ({ tipo: 'boleta', cliente: null, condicion: 'contado', vence: sumaDias(hoy(), 30), lineas: [] });
 let S;
-const limpia = () => { S = { token: lee('token'), yo: null, mes: hoy().slice(0, 7), filtro: 'todos', borrador: vacio(), envio: null, hecho: null, pdf: new Map(), ficha: {} }; };
+const limpia = () => { S = { token: lee('token'), yo: null, mes: hoy().slice(0, 7), filtro: 'todos', q: '', borrador: vacio(), envio: null, hecho: null, pdf: new Map(), ficha: {} }; };
 const mio = k => k + '.' + S.yo.email;   // el borrador y el envío a medias son de cada usuario
 const guardaBorrador = () => guarda(mio('borrador'), S.borrador);
 const admin = () => S.yo.rol === 'admin';
@@ -115,11 +118,11 @@ function cierra() { if (hoja.open) hoja.close(); hoja.innerHTML = ''; }
 hoja.addEventListener('click', e => { if (e.target === hoja) cierra(); });
 
 // ---------- Marco ----------
-const VISTAS = ['inicio', 'documentos', 'emitir', 'caja', 'mas', 'clientes', 'productos'];
+const VISTAS = ['inicio', 'documentos', 'emitir', 'caja', 'mas', 'clientes', 'productos', 'equipo'];
 const TABS = [['inicio', 'Inicio'], ['documentos', 'Documentos'], ['emitir', 'Emitir'], ['caja', 'Caja'], ['mas', 'Más']];
 const vista = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'inicio'; };
 const ir = v => { if (vista() === v) pinta(true); else location.hash = v; };
-const LISTAS = ['clientes', 'productos'];
+const LISTAS = ['clientes', 'productos', 'equipo'];
 
 function pinta(recarga) {
   if (!S.token) { $('#app').innerHTML = vLogin(); return; }
@@ -170,7 +173,7 @@ const V = {
     enVista('inicio', html`
       <section class="portada"><p class="negocio">${S.yo.negocio}</p>${mesBar()}
         <div class="papel ticket"><p>Quedó en caja</p><strong class="grande ${r && r.quedo < 0 ? 'neg' : ''}">${n('quedo')}</strong>
-          <dl><div><dt>Entró</dt><dd>${n('entro')}</dd></div><div><dt>Salió</dt><dd>${n('salio')}</dd></div><div><dt>Facturado</dt><dd>${n('facturado')}</dd></div><div><dt>IVA de tus ventas</dt><dd>${n('iva_debito')}</dd></div></dl></div>
+          <dl><div><dt>Entró</dt><dd>${n('entro')}</dd></div><div><dt>Salió</dt><dd>${n('salio')}</dd></div><div><dt>Facturado</dt><dd>${n('facturado')}</dd></div><div><dt>IVA de tus ventas</dt><dd>${n('iva_debito')}</dd></div><div><dt>IVA de tus compras</dt><dd>${n('iva_credito')}</dd></div><div><dt>${r && r.iva_debito < r.iva_credito ? 'IVA a tu favor' : 'IVA por pagar'}, estimado</dt><dd>${r ? pesos(Math.abs(r.iva_debito - r.iva_credito)) : '…'}</dd></div></dl></div>
       </section>
       ${!S.yo.conectado && html`<div class="llamado"><p><b>Falta un paso para emitir.</b> Conecta tu cuenta de OpenFactura.</p>${admin() ? html`<button class="btn" data-a="conectar">Conectar</button>` : html`<p>Pídeselo a un administrador.</p>`}</div>`}
       ${r && r.por_cobrar > 0 && html`<button class="fila sola" data-a="cobrar"><span><b>Te deben ${pesos(r.por_cobrar)}</b><small>${r.vencido > 0 ? pesos(r.vencido) + ' ya venció' : 'Nada vencido'}</small></span>${ico('der')}</button>`}
@@ -181,8 +184,10 @@ const V = {
     const f = [['todos', 'Todos'], ['cobrar', 'Por cobrar'], ['problemas', 'Con problemas']];
     enVista('documentos', html`<h1>Documentos</h1>
       <div class="filtros">${f.map(([k, t]) => html`<button data-a="filtro" data-k="${k}" aria-pressed="${String(S.filtro === k)}">${t}</button>`)}</div>
+      <form data-f="buscarDoc" class="buscar"><input type="search" name="q" value="${S.q}" placeholder="Cliente, RUT o folio" aria-label="Buscar documentos" enterkeyhint="search"><button class="btn claro">Buscar</button></form>
       ${!S.docs ? cargando : S.docs.length ? html`<div class="filas">${S.docs.map(filaDoc)}</div>${S.hayMas && html`<button class="btn claro" data-a="masDocs">Ver más</button>`}`
-        : nada({ todos: 'Aún no emites ningún documento.', cobrar: 'Nadie te debe. Aquí verás las facturas a crédito.', problemas: 'Ningún documento con problemas.' }[S.filtro])}`);
+         : nada(S.q ? 'Ningún documento coincide con «' + S.q + '».' : { todos: 'Aún no emites ningún documento.', cobrar: 'Nadie te debe. Aquí verás las facturas a crédito.', problemas: 'Ningún documento con problemas.' }[S.filtro])}
+      ${admin() && html`<button class="enlace" data-a="libro">Descargar ventas del mes para el contador</button>`}`);
   },
   emitir() {
     if (S.envio || S.hecho) return enVista('emitir', vEnvio());
@@ -214,11 +219,17 @@ const V = {
     const y = S.yo, f = (a, t, s) => html`<button class="fila" data-a="${a}"><span><b>${t}</b><small>${s}</small></span>${ico('der')}</button>`;
     enVista('mas', html`<h1>${y.negocio}</h1><p class="nota">${y.conectado ? html`${y.razon_social} · ${rutTxt(y.rut)}` : 'Sin cuenta de OpenFactura conectada'}</p>
       <div class="filas"><a class="fila" href="#clientes"><span><b>Clientes</b><small>Sus datos para facturar</small></span>${ico('der')}</a><a class="fila" href="#productos"><span><b>Productos y servicios</b><small>Tus precios guardados</small></span>${ico('der')}</a></div>
+      ${admin() && html`<div class="filas"><a class="fila" href="#equipo"><span><b>Equipo</b><small>Quién puede entrar y vender</small></span>${ico('der')}</a>${f('negocio', 'Nombre del negocio', y.negocio)}</div>`}
       <div class="filas">${admin() && f('conectar', 'Cuenta de OpenFactura', !y.conectado ? 'Conéctala para emitir' : y.ambiente === 'produccion' ? 'Conectada, documentos válidos' : 'Conectada en modo prueba')}${f('clave', 'Cambiar mi clave', y.email)}</div>
       <div class="filas"><a class="fila" href="${AYUDA}" target="_blank" rel="noopener"><span><b>Ayuda</b><small>Escríbenos por WhatsApp</small></span>${ico('der')}</a>${f('salir', 'Cerrar sesión', 'En este equipo')}</div>`);
   },
   clientes() { vLista('clientes', 'Clientes', 'Nuevo cliente', 'Aún no guardas clientes.'); },
-  productos() { vLista('productos', 'Productos y servicios', 'Nuevo producto', 'Guarda lo que más vendes para emitir más rápido.'); }
+  productos() { vLista('productos', 'Productos y servicios', 'Nuevo producto', 'Guarda lo que más vendes para emitir más rápido.'); },
+  equipo() {
+    enVista('equipo', html`<a class="enlace volver" href="#mas">${ico('izq')}Más</a><h1>Equipo</h1><p class="nota">Un vendedor emite, cobra y anota en la caja. No puede anular ni cambiar la configuración.</p>
+      <button class="btn" data-a="persona">Agregar persona</button>
+      ${!S.equipo ? cargando : html`<div class="filas">${S.equipo.map(x => html`<button class="fila" ${x.yo ? new Html('disabled') : ''} data-a="persona" data-id="${x.id}"><span><b>${x.email}</b><small>${x.rol === 'admin' ? 'Administrador' : 'Vendedor'}${x.yo && ' · tú'}</small></span>${!x.activo && html`<em class="m rojo">Sin acceso</em>`}</button>`)}</div>`}`);
+  }
 };
 function vLista(k, titulo, nuevo, vacia) {
   enVista(k, html`<a class="enlace volver" href="#mas">${ico('izq')}Más</a><h1>${titulo}</h1>
@@ -253,9 +264,9 @@ const pide = async (accion, datos) => { const r = await api(accion, datos); if (
 async function cargaResumen() { const mes = S.mes, r = await pide('resumen', { mes }); if (r && S.mes === mes) S.resumen = r; }
 const FILTROS = { todos: [{}], cobrar: [{ por_cobrar: true }], problemas: [{ estado: 'error' }, { estado: 'rechazado' }, { estado: 'revisar' }] };
 async function cargaDocs(sigue) {
-  const f = S.filtro, desde = sigue ? S.docs.length : 0;
-  const r = await Promise.all(FILTROS[f].map(q => pide('documentos', { ...q, desde, limite: 50 })));
-  if (S.filtro !== f || r.includes(null)) return;
+  const f = S.filtro, b = S.q, desde = sigue ? S.docs.length : 0;
+  const r = await Promise.all(FILTROS[f].map(q => pide('documentos', { ...q, q: b.replace(/^(\d{1,2})\.(\d{3})\.(\d{3})/, '$1$2$3') || null, desde, limite: 50 })));
+  if (S.filtro !== f || S.q !== b || r.includes(null)) return;
   const n = r.flat(); if (r.length > 1) n.sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
   const ya = new Set(sigue ? S.docs.map(d => d.id) : []);
   S.docs = (sigue ? S.docs : []).concat(n.filter(d => !ya.has(d.id))); S.hayMas = r.length === 1 && r[0].length === 50;
@@ -270,7 +281,8 @@ const C = {
     pide('movimientos', { mes, limite: 200 }).then(r => { if (r && S.mes === mes) { S.movs = { mes, lista: r }; V.caja(); } });
   },
   clientes: () => cargaLista('clientes').then(() => refresca('clientes')),
-  productos: () => cargaLista('productos').then(() => refresca('productos'))
+  productos: () => cargaLista('productos').then(() => refresca('productos')),
+  equipo: () => pide('usuarios').then(r => { if (r) { S.equipo = r; V.equipo(); } })
 };
 const refresca = k => { const i = $(`[data-buscar="${k}"]`); if (i) busca(i); };
 let relojBusca;
@@ -363,7 +375,7 @@ function hojaDoc(d) {
     ${d.estado === 'error' && html`<p class="falla">${motivo(d)}</p>`}
     <dl class="datos"><div><dt>Cliente</dt><dd>${d.cliente || 'Consumidor final'}</dd></div>${d.cliente && html`<div><dt>RUT</dt><dd>${rutTxt(d.rut)}</dd></div>`}<div><dt>Fecha</dt><dd>${dia(d.fecha)}</dd></div>
       ${d.vence && html`<div><dt>Vence</dt><dd>${dia(d.vence)}</dd></div>`}${d.neto > 0 && html`<div><dt>Neto</dt><dd>${pesos(d.neto)}</dd></div>`}${d.exento > 0 && html`<div><dt>Exento</dt><dd>${pesos(d.exento)}</dd></div>`}<div><dt>IVA</dt><dd>${pesos(d.iva)}</dd></div><div class="total"><dt>Total</dt><dd>${pesos(d.total)}</dd></div></dl>
-    ${debe(d) && html`<button class="btn" data-a="pagar" data-id="${d.id}">Ya me pagaron</button>`}
+    ${debe(d) && html`<button class="btn" data-a="pagar" data-id="${d.id}">Ya me pagaron</button>${S.yo.ambiente === 'produccion' && fono(d.telefono) && html`<a class="btn claro" target="_blank" rel="noopener" href="https://wa.me/${fono(d.telefono)}?text=${encodeURIComponent(`Hola, te escribimos de ${S.yo.negocio}. Tienes pendiente la ${nombreDoc(d).toLowerCase().replace('n°', 'N°')} por ${pesos(d.total)}${d.vence ? (d.vence < hoy() ? ', que venció el ' : ', que vence el ') + fechaTxt(d.vence) : ''}. ¿Nos confirmas el pago?`)}">Cobrar por WhatsApp</a>`}`}
     ${d.folio && html`<div id="pdf-${d.id}">${vPdf(d)}</div>`}
     ${admin() && d.tipo_dte !== 61 && d.folio && viva(d) && !d.anulado && html`<button class="btn peligro" data-a="anular" data-id="${d.id}">Anular</button>`}`);
 }
@@ -373,7 +385,7 @@ const documento = id => (S.docs || []).concat(S.ultimos || []).find(d => d.id ==
 const A = {
   cerrar: cierra,
   mes(x) { S.mes = mueveMes(S.mes, Number(x.d)); pinta(); },
-  cobrar() { S.filtro = 'cobrar'; S.docs = null; ir('documentos'); },
+  cobrar() { S.filtro = 'cobrar'; S.q = ''; S.docs = null; ir('documentos'); },
   filtro(x) { S.filtro = x.k; S.docs = null; V.documentos(); cargaDocs(); },
   masDocs: (x, b) => ocupa(b, () => cargaDocs(true)),
   doc(x) { const d = documento(x.id); if (d) hojaDoc(d); },
@@ -418,11 +430,11 @@ const A = {
     abre('Anular ' + nombreDoc(d), html`<form data-f="anular" data-id="${d.id}"><p>Se emite una nota de crédito por ${pesos(d.total)}${d.pagado && ', que se descuenta de tu caja'}. No se puede deshacer.</p><label>Motivo<input name="motivo" maxlength="90" required value="Error en el documento"></label>${pie('Anular y emitir nota de crédito')}</form>`);
   },
   mov(x) {
-    abre(x.k === 'gasto' ? 'Anotar gasto' : 'Anotar ingreso', html`<form data-f="mov" data-k="${x.k}"><label>Monto<input name="monto" inputmode="numeric" required autocomplete="off"></label><label>${x.k === 'gasto' ? 'En qué gastaste' : 'De qué es'}<input name="detalle" required maxlength="200"></label><label>Fecha<input name="fecha" type="date" required value="${hoy()}" max="${hoy()}"></label>${pie('Guardar')}</form>`);
+    abre(x.k === 'gasto' ? 'Anotar gasto' : 'Anotar ingreso', html`<form data-f="mov" data-k="${x.k}"><label>Monto<input name="monto" inputmode="numeric" required autocomplete="off"></label><label>${x.k === 'gasto' ? 'En qué gastaste' : 'De qué es'}<input name="detalle" required maxlength="200"></label><label>Fecha<input name="fecha" type="date" required value="${hoy()}" max="${hoy()}"></label>${x.k === 'gasto' && html`<label class="marca"><input type="checkbox" name="con_iva">Tengo factura de compra (incluye IVA)</label>`}${pie('Guardar')}</form>`);
   },
   verMov(x) {
     const m = S.movs.lista.find(y => y.id === x.id);
-    abre(m.detalle, html`<dl class="datos"><div><dt>Fecha</dt><dd>${dia(m.fecha)}</dd></div><div class="total"><dt>${m.tipo === 'gasto' ? 'Gasto' : 'Ingreso'}</dt><dd>${pesos(m.monto)}</dd></div></dl>${m.documento_id ? html`<p class="nota">Viene de un documento. Para quitarlo, anula el documento.</p>` : html`<button class="btn peligro" data-a="borrarMov" data-id="${m.id}">Borrar</button>`}`);
+    abre(m.detalle, html`<dl class="datos"><div><dt>Fecha</dt><dd>${dia(m.fecha)}</dd></div><div class="total"><dt>${m.tipo === 'gasto' ? 'Gasto' : 'Ingreso'}</dt><dd>${pesos(m.monto)}</dd></div>${m.iva > 0 && html`<div><dt>IVA que descuentas</dt><dd>${pesos(m.iva)}</dd></div>`}</dl>${m.documento_id ? html`<p class="nota">Viene de un documento. Para quitarlo, anula el documento.</p>` : html`<button class="btn peligro" data-a="borrarMov" data-id="${m.id}">Borrar</button>`}`);
   },
   borrarMov: (x, b) => ocupa(b, async () => { if (await pide('movimiento_borrar', { id: x.id })) { cierra(); C.caja(); } }),
   async editar(x) { const f = x.id && (S.ficha[x.id] || S[x.k].find(y => y.id === x.id)); x.k === 'clientes' ? hojaCliente(f) : hojaProducto(f); },
@@ -432,9 +444,20 @@ const A = {
   },
   conectar() {
     abre('Cuenta de OpenFactura', html`<form data-f="conectar"><p>Autix Nota emite con la cuenta de OpenFactura del negocio. La API key se guarda cifrada.</p>
+      <details><summary>¿Dónde encuentro la API key?</summary><ol><li>Entra a OpenFactura con la cuenta del titular.</li><li>Abre <b>Configuración</b> y baja hasta <b>API</b>.</li><li>Toca <b>Generar API key</b> y cópiala.</li></ol><p class="nota">Esa clave es para el ambiente <b>Real</b>. La empresa debe haber terminado su certificación ante el SII con OpenFactura.</p></details>
       <label>API key<input name="apikey" required autocomplete="off" spellcheck="false"></label>
       <label>Ambiente<select name="ambiente"><option value="desarrollo">Prueba, sin validez</option><option value="produccion">Real, documentos válidos ante el SII</option></select></label>${pie('Conectar')}</form>`);
   },
+  negocio() { abre('Nombre del negocio', html`<form data-f="negocio"><label>Nombre<input name="nombre" required maxlength="80" value="${S.yo.negocio}"></label><p class="nota">Es el que ves en la app. En los documentos sale la razón social registrada en el SII.</p>${pie('Guardar')}</form>`); },
+  persona(x) {
+    const p = x.id && S.equipo.find(y => y.id === x.id);
+    abre(p ? p.email : 'Agregar persona', html`<form data-f="persona" data-id="${p && p.id}">${!p && html`<label>Correo<input name="email" type="email" required autocomplete="off"></label>`}
+      <label>Puede<select name="rol"><option value="vendedor">Vender (vendedor)</option><option value="admin" ${p && p.rol === 'admin' ? new Html('selected') : ''}>Todo (administrador)</option></select></label>
+      <label>${p ? 'Clave nueva (vacía para no cambiarla)' : 'Clave para entrar'}<input name="clave" type="text" autocomplete="off" spellcheck="false" minlength="10" maxlength="72" ${p ? '' : new Html('required')}></label>
+      ${p && html`<label class="marca"><input type="checkbox" name="activo" ${p.activo ? new Html('checked') : ''}>Puede entrar</label>`}
+      <p class="nota">${p ? 'Al guardar se cierra su sesión y vuelve a entrar.' : 'Mínimo 10 caracteres. Entrégasela tú; la puede cambiar en Más.'}</p>${pie('Guardar')}</form>`);
+  },
+  libro: () => abre('Ventas del mes', html`<form data-f="libro"><label>Mes<input type="month" name="mes" required value="${S.mes}" max="${hoy().slice(0, 7)}"></label><p class="nota">Archivo para Excel con folio, cliente, neto e IVA de cada documento. Las notas de crédito van en negativo.</p>${pie('Descargar')}</form>`),
   clave() {
     abre('Cambiar mi clave', html`<form data-f="clave"><input type="email" autocomplete="username" value="${S.yo.email}" hidden><label>Clave actual<input name="actual" type="password" autocomplete="current-password" required></label><label>Clave nueva<input name="nueva" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label><p class="nota">Mínimo 10 caracteres. Se cierra la sesión en tus otros equipos.</p>${pie('Cambiar clave')}</form>`);
   },
@@ -487,7 +510,7 @@ const F = {
   async mov(d, f) {
     const monto = leePrecio(d.monto);
     if (!(Number.isInteger(monto) && monto > 0 && monto < 1e12)) return 'Escribe el monto en pesos, sin decimales.';
-    const r = await api('movimiento_guardar', { tipo: f.dataset.k, monto, detalle: d.detalle, fecha: d.fecha });
+    const r = await api('movimiento_guardar', { tipo: f.dataset.k, monto, detalle: d.detalle, fecha: d.fecha, con_iva: !!d.con_iva });
     if (r.error === 'red') { C.caja(); return 'Se cortó la conexión. Mira si ya aparece en la lista antes de guardarlo otra vez.'; }
     if (!r.ok) return r.mensaje;
     S.mes = d.fecha.slice(0, 7); cierra(); pinta();
@@ -497,6 +520,29 @@ const F = {
     if (!r.ok) return r.mensaje;
     const y = await pide('yo'); if (y) S.yo = y;
     S.docs = S.ultimos = S.resumen = null; cierra(); avisa('Conectada: ' + r.data.razon_social); pinta();
+  },
+  async buscarDoc(d) { S.q = d.q.trim(); S.docs = null; V.documentos(); await cargaDocs(); },
+  async negocio(d) {
+    const r = await api('negocio_guardar', { nombre: d.nombre });
+    if (!r.ok) return r.mensaje;
+    S.yo.negocio = d.nombre.trim(); cierra(); pinta();
+  },
+  async persona(d, f) {
+    const id = f.dataset.id || null;
+    const r = await api('usuario_guardar', { id, email: d.email, rol: d.rol, clave: d.clave || null, ...(id && { activo: !!d.activo }) });
+    if (!r.ok) return r.mensaje;
+    cierra(); avisa('Guardado.'); C.equipo();
+  },
+  async libro(d) {
+    const r = await api('libro', { mes: d.mes });
+    if (!r.ok) return r.mensaje;
+    if (!r.data.length) return 'No hay documentos en ese mes.';
+    // Punto y coma y BOM: así lo abre directo Excel en español. El apóstrofo evita que un nombre se lea como fórmula.
+    const c = v => '"' + String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""') + '"', s = x => x.tipo_dte === 61 ? -1 : 1;
+    const l = [['Fecha', 'Tipo', 'Código SII', 'Folio', 'RUT', 'Cliente', 'Neto', 'Exento', 'IVA', 'Total', 'Pagado', 'Anulado'].map(c).join(';')]
+      .concat(r.data.map(x => [c(x.fecha), c(TIPO[x.tipo_dte]), x.tipo_dte, x.folio ?? '', c(x.rut), c(x.cliente || 'Consumidor final'), x.neto * s(x), x.exento * s(x), x.iva * s(x), x.total * s(x), c(x.pagado ? 'Sí' : 'No'), c(x.anulado ? 'Sí' : 'No')].join(';')));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + l.join('\r\n')], { type: 'text/csv' })); a.download = `ventas-${S.yo.ambiente === 'desarrollo' ? 'prueba-' : ''}${d.mes}.csv`; a.click();
+    cierra();
   },
   async clave(d) {
     const r = await api('clave_cambiar', { actual: d.actual, nueva: d.nueva });
@@ -509,7 +555,7 @@ const F = {
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a](b.dataset, b); });
 document.addEventListener('submit', e => {
   e.preventDefault();
-  const f = e.target, falla = $('.falla', f);
+  const f = e.target, falla = $('.falla', f) || {};   // el buscador no lleva mensaje de error
   ocupa($('.btn', f), async () => { falla.textContent = ''; const m = await F[f.dataset.f](Object.fromEntries(new FormData(f)), f); if (m) falla.textContent = m; });
 });
 document.addEventListener('input', e => {

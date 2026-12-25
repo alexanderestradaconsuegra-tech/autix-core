@@ -79,6 +79,24 @@ if LOCAL:
     ver('cierra los otros equipos y no este', api('yo', otra).get('error') == 'sesion' and api('yo', t)['ok'])
     ver('la clave anterior deja de servir', api('login', email=mail, clave='clave-larga-123')['error'] == 'credenciales' and api('login', email=mail, clave='otra-clave-456')['ok'])
 
+    print('--- Equipo, IVA de compras y paso a producción')
+    mail, t = negocio(); vm = 'v' + mail
+    ver('crea vendedor', api('usuario_guardar', t, email=vm, clave='vendedor-123', rol='vendedor')['ok'])
+    ver('correo repetido', api('usuario_guardar', t, email=vm, clave='vendedor-123', rol='vendedor')['error'] == 'usuario')
+    tv = api('login', email=vm, clave='vendedor-123')['token']; gente = api('usuarios', t)['data']
+    idv = next(x['id'] for x in gente if x['email'] == vm); yo = next(x['id'] for x in gente if x['yo'])
+    ver('vendedor sin permisos de admin', all(api(a, tv)['error'] == 'permiso' for a in ('usuarios', 'usuario_guardar', 'libro', 'negocio_guardar', 'conectar')))
+    ver('no puede editarse a sí mismo', api('usuario_guardar', t, id=yo, rol='vendedor')['error'] == 'usuario')
+    ver('otro negocio no lo edita', api('usuario_guardar', negocio()[1], id=idv, rol='admin')['error'] == 'usuario')
+    ver('vendedor emite', emitir(tv, tipo='boleta', items=[{'nombre': 'X', 'precio': 1190}])['ok'])
+    ver('desactivar corta la sesión', api('usuario_guardar', t, id=idv, rol='vendedor', activo=False)['ok'] and api('yo', tv)['error'] == 'sesion')
+    api('movimiento_guardar', t, tipo='gasto', monto=11900, detalle='Compra', con_iva=True); api('movimiento_guardar', t, tipo='gasto', monto=5000, detalle='Taxi')
+    x = api('resumen', t)['data']; ver('IVA de compras', (x['iva_credito'], x['salio'], x['entro']) == (1900, 16900, 1190), x)
+    ver('busca por folio y por RUT', len(api('documentos', t, q=str(api('documentos', t)['data'][0]['folio']))['data']) == 1 and api('documentos', t, q='nadie')['data'] == [])
+    ver('libro del mes', len(api('libro', t)['data']) == 1)
+    api('conectar', t, lambda r: (200, ORG), apikey=KEY, ambiente='produccion')
+    x = api('resumen', t)['data']; ver('la prueba no ensucia la caja real', (x['entro'], x['salio'], x['facturado']) == (0, 16900, 0) and len(api('movimientos', t)['data']) == 2 and api('documentos', t)['data'] == [], x)
+
     print('--- RUT')
     for x, e in [('76.430.498-5', '76430498-5'), ('66666666-6', '66666666-6'), ('76430498-4', ''), ('abc', '')]:
         ver(f'rut {x}', sql("select coalesce(nota.rut(:'r'),'')", r=x) == e)

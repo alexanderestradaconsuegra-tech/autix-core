@@ -130,3 +130,6 @@ CREATE TABLE IF NOT EXISTS nota.movimientos (
   FOREIGN KEY (org_id, documento_id) REFERENCES nota.documentos (org_id, id)
 );
 CREATE INDEX IF NOT EXISTS movimientos_org_fecha ON nota.movimientos (org_id, fecha);
+
+-- Actualizaciones de bases ya instaladas
+ALTER TABLE nota.movimientos ADD COLUMN IF NOT EXISTS iva bigint NOT NULL DEFAULT 0 CHECK (iva >= 0 AND iva < monto);  -- IVA de una factura de compra

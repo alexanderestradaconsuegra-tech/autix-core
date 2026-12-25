@@ -96,7 +96,7 @@ CREATE OR REPLACE FUNCTION nota.doc_json(d nota.documentos) RETURNS json LANGUAG
   SELECT json_build_object('id', d.id, 'tipo_dte', d.tipo_dte, 'folio', d.folio, 'estado', d.estado, 'fecha', d.fecha,
     'vence', d.vence, 'condicion', d.condicion, 'rut', d.receptor_rut, 'cliente', d.receptor_nombre,
     'neto', d.neto, 'exento', d.exento, 'iva', d.iva, 'total', d.total, 'pagado', d.pagado_at IS NOT NULL,
-    'anulado', d.anulado_por IS NOT NULL, 'referencia_id', d.referencia_id, 'ambiente', d.ambiente, 'error', d.error) $$;
+    'anulado', d.anulado_por IS NOT NULL, 'telefono', (SELECT c.telefono FROM nota.clientes c WHERE c.id = d.cliente_id), 'referencia_id', d.referencia_id, 'ambiente', d.ambiente, 'error', d.error) $$;
 
 CREATE OR REPLACE FUNCTION nota.emisor_json(n nota.negocios, p_boleta boolean) RETURNS json LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN p_boleta THEN
@@ -241,13 +241,16 @@ CREATE OR REPLACE FUNCTION nota.resumen(p_org uuid, p_ambiente text, p_mes date)
   WITH m AS (SELECT date_trunc('month', p_mes)::date a, (date_trunc('month', p_mes) + interval '1 month')::date b),
   d AS (SELECT *, CASE WHEN tipo_dte = 61 THEN -1 ELSE 1 END s FROM nota.documentos
         WHERE org_id = p_org AND ambiente = p_ambiente AND estado IN ('emitido','aceptado','aceptado_reparo')),
-  v AS (SELECT * FROM nota.movimientos, m WHERE org_id = p_org AND fecha >= a AND fecha < b)
+  -- Los movimientos de documentos de prueba no se mezclan con la caja real, ni al revés.
+  v AS (SELECT x.* FROM nota.movimientos x LEFT JOIN nota.documentos y ON y.id = x.documento_id, m
+        WHERE x.org_id = p_org AND x.fecha >= a AND x.fecha < b AND (y.id IS NULL OR y.ambiente = p_ambiente))
   SELECT json_build_object('mes', to_char((SELECT a FROM m), 'YYYY-MM'),
     'entro', (SELECT coalesce(sum(monto), 0) FROM v WHERE tipo = 'ingreso'),
     'salio', (SELECT coalesce(sum(monto), 0) FROM v WHERE tipo = 'gasto'),
     'quedo', (SELECT coalesce(sum(CASE tipo WHEN 'ingreso' THEN monto ELSE -monto END), 0) FROM v),
     'facturado', (SELECT coalesce(sum(total * s), 0) FROM d, m WHERE fecha >= a AND fecha < b),
     'iva_debito', (SELECT coalesce(sum(iva * s), 0) FROM d, m WHERE fecha >= a AND fecha < b),
+    'iva_credito', (SELECT coalesce(sum(iva), 0) FROM v WHERE tipo = 'gasto'),
     'por_cobrar', (SELECT coalesce(sum(total), 0) FROM d WHERE tipo_dte <> 61 AND pagado_at IS NULL AND anulado_por IS NULL),
     'vencido', (SELECT coalesce(sum(total), 0) FROM d WHERE tipo_dte <> 61 AND pagado_at IS NULL AND anulado_por IS NULL AND vence < nota.hoy())) $$;
 
@@ -261,7 +264,7 @@ BEGIN
     WHERE s.token_hash = digest(coalesce(p_token, ''), 'sha256') AND s.expira_at > now() AND us.activo;
   IF FOUND THEN SELECT * INTO n FROM nota.negocios WHERE org_id = u.org_id AND activo; END IF;
   IF n.org_id IS NULL THEN PERFORM nota.falla('sesion', 'Tu sesión expiró. Ingresa de nuevo.'); END IF;
-  IF p_accion IN ('conectar','anular') AND u.rol <> 'admin' THEN PERFORM nota.falla('permiso', 'Solo un administrador puede hacer esto.'); END IF;
+  IF p_accion IN ('conectar','anular','negocio_guardar','usuarios','usuario_guardar','libro') AND u.rol <> 'admin' THEN PERFORM nota.falla('permiso', 'Solo un administrador puede hacer esto.'); END IF;
   lim := least(greatest(coalesce((p->>'limite')::int, 50), 1), 200);
 
   CASE p_accion
@@ -329,6 +332,7 @@ BEGIN
   WHEN 'documentos' THEN
     SELECT coalesce(json_agg(nota.doc_json(x.doc)), '[]') INTO r FROM (SELECT doc FROM nota.documentos doc WHERE org_id = n.org_id AND ambiente = n.ambiente
       AND (p->>'estado' IS NULL OR estado = p->>'estado')
+      AND (nota.txt(p, 'q') IS NULL OR folio::text = nota.txt(p, 'q') OR strpos(lower(coalesce(receptor_nombre, '') || ' ' || receptor_rut), lower(nota.txt(p, 'q'))) > 0)
       AND (coalesce((p->>'por_cobrar')::boolean, false) = false OR (tipo_dte <> 61 AND pagado_at IS NULL AND anulado_por IS NULL AND estado IN ('emitido','aceptado','aceptado_reparo')))
       ORDER BY creado_at DESC LIMIT lim OFFSET greatest(coalesce((p->>'desde')::int, 0), 0)) x;
   WHEN 'pdf' THEN
@@ -346,16 +350,48 @@ BEGIN
     IF coalesce(p->>'tipo','') NOT IN ('ingreso','gasto') OR nota.txt(p,'detalle') IS NULL OR coalesce((p->>'monto')::bigint, 0) <= 0 THEN
       PERFORM nota.falla('movimiento', 'Revisa el tipo, el detalle y el monto.');
     END IF;
-    INSERT INTO nota.movimientos (org_id, tipo, monto, fecha, detalle, categoria) VALUES (n.org_id, p->>'tipo', (p->>'monto')::bigint,
+    INSERT INTO nota.movimientos (org_id, tipo, iva, monto, fecha, detalle, categoria) VALUES (n.org_id, p->>'tipo',
+      -- Con factura de compra, el monto incluye el IVA que se descuenta del IVA de las ventas.
+      CASE WHEN p->>'tipo' = 'gasto' AND coalesce((p->>'con_iva')::boolean, false) THEN (p->>'monto')::bigint - round((p->>'monto')::bigint / 1.19) ELSE 0 END, (p->>'monto')::bigint,
       coalesce((p->>'fecha')::date, nota.hoy()), nota.txt(p,'detalle'), nota.txt(p,'categoria',60)) RETURNING json_build_object('id', id) INTO r;
   WHEN 'movimiento_borrar' THEN   -- los que nacen de un documento no se borran a mano
     DELETE FROM nota.movimientos WHERE org_id = n.org_id AND id = (p->>'id')::uuid AND documento_id IS NULL; r := '{}';
   WHEN 'movimientos' THEN
-    SELECT coalesce(json_agg(x), '[]') INTO r FROM (SELECT id, tipo, monto, fecha, detalle, categoria, documento_id FROM nota.movimientos
-      WHERE org_id = n.org_id AND date_trunc('month', fecha) = date_trunc('month', coalesce((p->>'mes' || '-01')::date, nota.hoy()))
+    SELECT coalesce(json_agg(x), '[]') INTO r FROM (SELECT id, tipo, monto, iva, fecha, detalle, categoria, documento_id FROM nota.movimientos v
+      WHERE org_id = n.org_id AND (documento_id IS NULL OR EXISTS (SELECT 1 FROM nota.documentos y WHERE y.id = v.documento_id AND y.ambiente = n.ambiente)) AND date_trunc('month', fecha) = date_trunc('month', coalesce((p->>'mes' || '-01')::date, nota.hoy()))
       ORDER BY fecha DESC, creado_at DESC LIMIT lim) x;
   WHEN 'resumen' THEN
     r := nota.resumen(n.org_id, n.ambiente, coalesce((p->>'mes' || '-01')::date, nota.hoy()));
+  WHEN 'libro' THEN   -- ventas del mes para el contador
+    SELECT coalesce(json_agg(nota.doc_json(x.doc)), '[]') INTO r FROM (SELECT doc FROM nota.documentos doc WHERE org_id = n.org_id AND ambiente = n.ambiente
+      AND estado IN ('emitido','aceptado','aceptado_reparo') AND date_trunc('month', fecha) = date_trunc('month', coalesce((p->>'mes' || '-01')::date, nota.hoy()))
+      ORDER BY fecha, tipo_dte, folio) x;
+
+  WHEN 'negocio_guardar' THEN
+    IF nota.txt(p, 'nombre', 80) IS NULL THEN PERFORM nota.falla('negocio', 'Falta el nombre del negocio.'); END IF;
+    UPDATE nota.negocios SET nombre = nota.txt(p, 'nombre', 80) WHERE org_id = n.org_id; r := '{}';
+  WHEN 'usuarios' THEN
+    SELECT json_agg(x) INTO r FROM (SELECT id, email, rol, activo, id = u.id AS yo FROM nota.usuarios WHERE org_id = n.org_id ORDER BY email) x;
+  WHEN 'usuario_guardar' THEN
+    IF coalesce(p->>'rol', '') NOT IN ('admin','vendedor') THEN PERFORM nota.falla('usuario', 'Elige administrador o vendedor.'); END IF;
+    IF (p->>'id' IS NULL OR p->>'clave' IS NOT NULL) AND length(coalesce(p->>'clave', '')) NOT BETWEEN 10 AND 72 THEN
+      PERFORM nota.falla('usuario', 'La clave debe tener entre 10 y 72 caracteres.');
+    END IF;
+    IF p->>'id' IS NULL THEN
+      v := lower(nota.txt(p, 'email'));
+      IF v IS NULL OR v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN PERFORM nota.falla('usuario', 'Revisa el correo.'); END IF;
+      INSERT INTO nota.usuarios (org_id, email, clave_hash, rol) VALUES (n.org_id, v, crypt(p->>'clave', gen_salt('bf', 10)), p->>'rol')
+        ON CONFLICT (email) DO NOTHING RETURNING json_build_object('id', id) INTO r;
+      IF r IS NULL THEN PERFORM nota.falla('usuario', 'Ese correo ya tiene una cuenta.'); END IF;
+    ELSE
+      -- Nadie se quita el acceso a sí mismo: el negocio siempre conserva un administrador.
+      IF (p->>'id')::uuid = u.id THEN PERFORM nota.falla('usuario', 'Tu propia cuenta no se edita aquí.'); END IF;
+      UPDATE nota.usuarios SET rol = p->>'rol', activo = coalesce((p->>'activo')::boolean, activo), fallos = 0, bloqueado_hasta = NULL,
+        clave_hash = CASE WHEN p->>'clave' IS NULL THEN clave_hash ELSE crypt(p->>'clave', gen_salt('bf', 10)) END
+        WHERE org_id = n.org_id AND id = (p->>'id')::uuid RETURNING json_build_object('id', id) INTO r;
+      IF r IS NULL THEN PERFORM nota.falla('usuario', 'No encontramos a esa persona.'); END IF;
+      DELETE FROM nota.sesiones WHERE usuario_id = (p->>'id')::uuid;
+    END IF;
   ELSE PERFORM nota.falla('accion', 'Acción desconocida.');
   END CASE;
   RETURN json_build_object('respuesta', json_build_object('ok', true, 'data', r));

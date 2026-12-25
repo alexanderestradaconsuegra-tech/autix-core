@@ -82,6 +82,10 @@ form { display: grid; gap: 1rem; }
 .tachado { text-decoration: line-through; color: var(--gris); }
 .m { font-style: normal; font-size: .875rem; color: var(--gris); }
 .m.rojo { color: var(--rojo); font-weight: 600; } .m.ambar { color: var(--ambar); font-weight: 600; }
+.buscar { grid-template-columns: 1fr auto; gap: .5rem; } .buscar .btn { width: auto; }
+details { border: 1px solid var(--linea); border-radius: .875rem; padding: 0 1rem; background: var(--blanco); } summary { min-height: 2.75rem; display: flex; align-items: center; font-weight: 600; color: var(--foco); cursor: pointer; }
+details ol { padding: 0 0 .75rem 1.25rem; display: grid; gap: .375rem; } details .nota { padding-bottom: .875rem; }
+.fila:disabled { background: none; }
 .nada { display: grid; gap: 1rem; justify-items: center; padding: 2rem 1rem; text-align: center; color: var(--gris); }
 .nada .btn { width: auto; }
 .hueso { height: 4rem; background: linear-gradient(90deg, var(--niebla), var(--papel), var(--niebla)) 0 / 200%; animation: brilla 1.4s linear infinite; }

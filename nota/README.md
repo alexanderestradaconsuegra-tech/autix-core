@@ -52,14 +52,17 @@ En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/not
 | `login` / `logout` / `yo` | `email`, `clave` / — / — |
 | `clave_cambiar` | `actual`, `nueva` (10 a 72). Cierra la sesión en los otros equipos |
 | `conectar` | `apikey`, `ambiente` (`desarrollo` o `produccion`). Carga los datos del emisor |
+| `negocio_guardar` | `nombre` |
+| `usuarios` / `usuario_guardar` | — / `id?`, `email`, `clave`, `rol` (`admin` o `vendedor`), `activo`. Solo administradores |
 | `buscar_rut` | `rut`. Autocompleta un cliente |
 | `clientes` / `cliente_guardar` / `cliente_borrar` | `q` / `rut`, `razon_social`, `giro`, `direccion`, `comuna`, `email`, `telefono` / `id` |
 | `items` / `item_guardar` / `item_borrar` | `q` / `id?`, `nombre`, `precio`, `incluye_iva`, `afecto` / `id` |
 | `emitir` | `clave` (única por intento), `tipo` (`factura` o `boleta`), `cliente_id`, `condicion`, `vence`, `items: [{ item_id o nombre, precio, cantidad }]` |
-| `documentos` | `estado`, `por_cobrar`, `limite`, `desde` |
+| `libro` | `mes`. Documentos válidos del mes, para el contador |
+| `documentos` | `q`, `estado`, `por_cobrar`, `limite`, `desde` |
 | `pdf` / `pagar` / `anular` | `id`. `anular` emite una nota de crédito por el total |
-| `movimientos` / `movimiento_guardar` / `movimiento_borrar` | `mes` (`AAAA-MM`) / `tipo` (`ingreso` o `gasto`), `monto`, `detalle`, `fecha`, `categoria` / `id` |
-| `resumen` | `mes`. Entró, salió, quedó, por cobrar, vencido, IVA débito |
+| `movimientos` / `movimiento_guardar` / `movimiento_borrar` | `mes` (`AAAA-MM`) / `tipo` (`ingreso` o `gasto`), `monto`, `detalle`, `fecha`, `categoria`, `con_iva` (gasto con factura de compra) / `id` |
+| `resumen` | `mes`. Entró, salió, quedó, por cobrar, vencido, IVA débito y crédito |
 
 ## Estados de un documento
 
@@ -70,7 +73,7 @@ En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/not
 
 ## Límites conocidos
 
-- `iva_debito` es solo el IVA de las ventas. No es el monto a pagar: falta restar el IVA de las compras.
+- El IVA por pagar es una estimación: ventas menos los gastos anotados con factura de compra. No considera remanentes de meses anteriores ni PPM.
 - Las boletas sobre 135 UF exigen identificar al comprador y el medio de pago; el medio de pago aún no se envía.
 - Anula documentos completos. No hay notas de crédito parciales, pagos parciales, descuentos ni guías de despacho.
 - Con varios productos con IVA incluido, el total de una factura puede variar en $1 o más por redondeo, porque la factura se detalla en neto.

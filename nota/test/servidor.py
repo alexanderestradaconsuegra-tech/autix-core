@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sirve app/ en http://localhost:8099 con la base real y OpenFactura simulado. Reemplaza a n8n solo para desarrollo.
    PGHOST=... PGUSER=... PGDATABASE=... python3 test/servidor.py
-   Simular fallas: crear el archivo indicado en FALLA (por defecto /tmp/nota-falla) con: corte | caida | rechazo"""
+   PUERTO cambia el 8099. Simular fallas: crear el archivo indicado en FALLA (por defecto /tmp/nota-falla) con: corte | caida | rechazo"""
 import base64, itertools, json, os, subprocess, time, uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 MAESTRA = 'm' * 40
@@ -48,4 +48,4 @@ class Manejador(SimpleHTTPRequestHandler):
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(x)))
         self.end_headers(); self.wfile.write(x)
 
-if __name__ == '__main__': ThreadingHTTPServer(('127.0.0.1', 8099), Manejador).serve_forever()
+if __name__ == '__main__': ThreadingHTTPServer(('127.0.0.1', int(os.environ.get('PUERTO', 8099))), Manejador).serve_forever()
