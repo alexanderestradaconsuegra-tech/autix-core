@@ -11,6 +11,7 @@ App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura
 |---|---|
 | `db/01-schema.sql` | Tablas |
 | `db/02-funciones.sql` | Lógica. Se puede volver a ejecutar para actualizar |
+| `db/instalar.sh` | Instalador para la consola de EasyPanel |
 | `n8n/nota-1-api.json` | Workflow del webhook `/webhook/autix-nota` |
 | `n8n/nota-2-cola.json` | Workflow programado |
 | `n8n/generar.py` | Genera los dos JSON. Editar aquí, no en los JSON |
@@ -18,17 +19,16 @@ App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura
 
 ## Instalación
 
-1. Base de datos, en la consola de PostgreSQL de EasyPanel con el usuario administrador:
-```sql
-CREATE USER nota_user WITH PASSWORD 'UNA_CLAVE_LARGA';
-CREATE DATABASE nota OWNER nota_user;
+1. En la consola del servicio PostgreSQL de EasyPanel, ejecutar `db/instalar.sh`. Crea la base `nota`, su usuario y el primer negocio, y muestra las claves una sola vez. Se puede repetir para actualizar:
+```bash
+(command -v curl >/dev/null || (apt-get update && apt-get install -y curl ca-certificates) || apk add curl) && curl -fsSL https://raw.githubusercontent.com/alexanderestradaconsuegra-tech/autix-core/main/nota/db/instalar.sh -o /tmp/i.sh && sh /tmp/i.sh correo@ejemplo.cl "Mi negocio"
 ```
-2. Conectado a la base `nota` **como `nota_user`**, ejecutar `01-schema.sql` y luego `02-funciones.sql`.
-3. En n8n, crear la credencial Postgres `Autix Nota DB` (base `nota`, usuario `nota_user`).
-4. Importar los dos JSON y elegir esa credencial en los nodos Postgres.
-5. Generar la clave maestra con `openssl rand -hex 32` y ponerla en el nodo **Preparar** de los dos workflows. Cifra las API keys de los clientes: si se pierde o cambia, cada negocio debe volver a conectar la suya. Guardar una copia fuera de n8n.
-6. Publicar los dos workflows.
-7. Crear el primer negocio:
+2. En n8n, crear la credencial Postgres `Autix Nota DB` con los datos que mostró el instalador y el host interno de la base.
+3. Importar los dos JSON y elegir esa credencial en los nodos Postgres.
+4. Pegar la clave maestra en el nodo **Preparar** de los dos workflows. Cifra las API keys de los clientes: si se pierde o cambia, cada negocio debe volver a conectar la suya. Guardar una copia fuera de n8n.
+5. Publicar los dos workflows.
+
+Para agregar otro negocio, en la base `nota`:
 ```sql
 SELECT nota.crear_negocio('Mi negocio', 'correo@ejemplo.cl', 'clave-de-10-o-mas', 'pro');
 ```
