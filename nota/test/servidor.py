@@ -31,11 +31,26 @@ def proveedor(h, ctx):
     if falla() == 'rechazo': return 400, {'error': {'code': 'OF-08', 'message': 'Error de validación', 'details': [{'field': 'Receptor', 'issue': 'dato inválido'}]}}
     return 200, {'TOKEN': uuid.uuid4().hex, 'FOLIO': next(folio)}
 
+# Mercado Pago simulado: la segunda consulta ya aparece pagada.
+suscripciones = {}
+def compra(b):
+    r = sql("select nota.compra(:'a', :'d'::jsonb, 'https://nota.autix.pro')", a=b['accion'], d=json.dumps(b['datos']))
+    if 'respuesta' in r: return r['respuesta']
+    h = r['http']
+    if h['method'] == 'POST':
+        i = uuid.uuid4().hex; s = 201; suscripciones[i] = {**h['body'], 'id': i, 'vistas': 0}
+        c = {**suscripciones[i], 'init_point': 'https://www.mercadopago.cl/subscriptions/checkout?preapproval_id=' + i}
+    else:
+        c = suscripciones.get(h['url'].rsplit('/', 1)[1]); s = 200 if c else 404
+        if c: c['vistas'] += 1; c['status'] = 'authorized' if c['vistas'] > 1 else 'pending'
+    return sql("select nota.compra_resultado(:'c'::jsonb, :s, :'b'::jsonb)", c=json.dumps(r['ctx']), s=s, b=json.dumps(c))
+
 class Manejador(SimpleHTTPRequestHandler):
     def __init__(self, *a): super().__init__(*a, directory=APP)
     def log_message(self, *a): pass
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if self.path.endswith('-compra'): return self.responde(compra(b))
         time.sleep(0.15)
         r = sql("select nota.api(:'a', :'t', :'d'::jsonb, :'m')", a=b['accion'], t=b['token'], d=json.dumps(b['datos']), m=MAESTRA)
         if 'respuesta' in r: r = r['respuesta']
@@ -44,6 +59,8 @@ class Manejador(SimpleHTTPRequestHandler):
             r = sql("select nota.http_resultado(:'c'::jsonb, :s, :'b'::jsonb)", c=json.dumps(r['ctx']), s=s, b=json.dumps(c))
         if falla() == 'corte' and b['accion'] == 'emitir':   # se emitió, pero la respuesta nunca llega al celular
             self.connection.close(); return
+        self.responde(r)
+    def responde(self, r):
         x = json.dumps(r).encode()
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(x)))
         self.end_headers(); self.wfile.write(x)

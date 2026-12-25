@@ -107,6 +107,43 @@ if LOCAL:
     ver('repetida da el mismo total', b['total'] == a['total'] and b['folio'] != a['folio'], b)
     ver('otro negocio no la repite', api('repetir', negocio()[1], id=a['id'])['error'] == 'documento')
 
+    print('--- Venta con Mercado Pago')
+    J = json.dumps
+    leer = lambda q, **v: json.loads(sql(q, **v))
+    def compra(a, o='https://nota.autix.pro', **d): return leer("select nota.compra(:'a', :'d'::jsonb, nullif(:'o',''))", a=a, d=J(d), o=o)
+    def result(r, s, b): return leer("select nota.compra_resultado(:'c'::jsonb, :s, :'b'::jsonb)", c=J(r['ctx']), s=s, b=J(b))
+    pone = lambda n: leer("with x as (update nota.planes set precio_clp = :n where plan = 'pro' returning 1) select to_json(count(*)) from x", n=n)
+    dato = dict(negocio='Taller Uno', email=f'mp{uuid.uuid4().hex[:8]}@ejemplo.cl', clave='clave-larga-1')
+    pone(0); ver('sin precio no vende', compra('comprar', **dato)['respuesta']['error'] == 'precio')
+    pone(9990); ver('informa el precio', compra('precio')['respuesta']['precio'] == 9990)
+    ver('origen ajeno', compra('comprar', o='', **dato)['respuesta']['error'] == 'origen')
+    ver('clave corta', compra('comprar', **{**dato, 'clave': 'corta'})['respuesta']['error'] == 'clave')
+    r = compra('comprar', **dato); cid = r['ctx']['id']; q = r['http']['body']
+    ver('solicitud a Mercado Pago', q['external_reference'] == cid and q['auto_recurring']['transaction_amount'] == 9990 and q['back_url'].endswith(cid) and 'clave' not in J(q), q)
+    ver('sin pagar no hay cuenta', api('login', email=dato['email'], clave=dato['clave'])['ok'] is False)
+    mid = 'pre' + uuid.uuid4().hex; ver('entrega el enlace', result(r, 201, {'id': mid, 'init_point': 'https://www.mercadopago.cl/x'})['url'] == 'https://www.mercadopago.cl/x')
+    pago = {'id': mid, 'external_reference': cid, 'status': 'authorized', 'auto_recurring': {'transaction_amount': 9990, 'currency_id': 'CLP'}}
+    e = compra('estado', id=cid); ver('consulta a Mercado Pago', e['http']['url'].endswith(mid))
+    for caso, dif in {'pendiente': {'status': 'pending'}, 'monto menor': {'auto_recurring': {'transaction_amount': 100, 'currency_id': 'CLP'}}, 'otra moneda': {'auto_recurring': {'transaction_amount': 9990, 'currency_id': 'ARS'}}, 'otra compra': {'external_reference': 'x'}}.items():
+        ver('no activa: ' + caso, result(e, 200, {**pago, **dif})['estado'] == 'creada')
+    ver('no activa: error de MP', result(e, 500, pago)['estado'] == 'creada')
+    ver('pago crea la cuenta', result(e, 200, pago)['estado'] == 'pagada'); ver('repetir el aviso no duplica', result(e, 200, pago)['estado'] == 'pagada')
+    tk = api('login', email=dato['email'], clave=dato['clave'])['token']; ver('entra con su clave', api('yo', tk)['data']['suscripcion'] == 'activa')
+    ver('la clave se borra de la compra', leer("select to_json(count(*)) from nota.compras where id = :'i' and clave_hash is null", i=cid) == 1)
+    ver('cuenta vigente no vuelve a pagar', compra('comprar', **dato)['respuesta']['error'] == 'existe')
+    result(e, 200, {**pago, 'status': 'cancelled', 'next_payment_date': '2099-01-01T00:00:00.000-04:00'}); ver('cancela: usa el mes pagado', api('yo', tk)['data']['suscripcion'] == 'activa')
+    result(e, 200, {**pago, 'status': 'cancelled', 'next_payment_date': '2020-01-01T00:00:00.000-04:00'}); ver('vence', api('yo', tk)['data']['suscripcion'] == 'vencida')
+    ver('vencida no emite', api('emitir', tk, clave='v1', tipo='boleta', items=[{'nombre': 'X', 'precio': 1000}])['error'] == 'suscripcion')
+    ver('renovar exige la clave', compra('comprar', **{**dato, 'clave': 'otra-clave-1'})['respuesta']['error'] == 'existe')
+    r = compra('comprar', **dato); m2 = 'pre' + uuid.uuid4().hex; result(r, 201, {'id': m2, 'init_point': 'https://www.mercadopago.cl/x'})
+    result(compra('estado', id=r['ctx']['id']), 200, {**pago, 'id': m2, 'external_reference': r['ctx']['id']}); ver('renueva la misma cuenta', api('yo', tk)['data']['suscripcion'] == 'activa')
+    result(e, 200, {**pago, 'status': 'cancelled'}); ver('la suscripción vieja ya no la vence', api('yo', tk)['data']['suscripcion'] == 'activa')
+    leer("with x as (update nota.compras set revisado_at = now() - interval '13 hours' where id = :'i' returning 1) select to_json(count(*)) from x", i=r['ctx']['id'])
+    cola = lambda: leer("select coalesce(json_agg(x), '[]') from nota.compras_cola() x"); ver('revisa las vigentes', any(x['ctx']['id'] == r['ctx']['id'] for x in cola()) and not any(x['ctx']['id'] == r['ctx']['id'] for x in cola()))
+    otro = {**dato, 'email': 'z' + dato['email']}
+    for _ in range(6): compra('comprar', **otro)
+    ver('límite de intentos', compra('comprar', **otro)['respuesta']['error'] == 'limite'); pone(0)
+
     print('--- RUT')
     for x, e in [('76.430.498-5', '76430498-5'), ('66666666-6', '66666666-6'), ('76430498-4', ''), ('abc', '')]:
         ver(f'rut {x}', sql("select coalesce(nota.rut(:'r'),'')", r=x) == e)

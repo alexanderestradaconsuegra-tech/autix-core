@@ -14,9 +14,11 @@ App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura
 | `db/instalar.sh` | Instalador para la consola de EasyPanel |
 | `n8n/nota-1-api.json` | Workflow del webhook `/webhook/autix-nota` |
 | `n8n/nota-2-cola.json` | Workflow programado |
-| `n8n/generar.py` | Genera los dos JSON. Editar aquí, no en los JSON |
+| `n8n/nota-3-compras.json` | Venta de la app: suscripción con Mercado Pago |
+| `n8n/generar.py` | Genera los tres JSON. Editar aquí, no en los JSON |
 | `app/` | App web instalable en el celular, sin dependencias ni compilación |
-| `test/servidor.py` | Servidor de desarrollo: la app con una base local y OpenFactura simulado |
+| `web/` | Página de venta (Vite). `npm run build` genera `dist/` |
+| `test/servidor.py` | Servidor de desarrollo: la app con una base local y OpenFactura y Mercado Pago simulados |
 | `test/probar.py` | Pruebas, en una base descartable |
 
 ## Instalación
@@ -26,9 +28,9 @@ App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura
 (command -v curl >/dev/null || (apt-get update && apt-get install -y curl ca-certificates) || apk add curl) && curl -fsSL https://raw.githubusercontent.com/alexanderestradaconsuegra-tech/autix-core/main/nota/db/instalar.sh -o /tmp/i.sh && sh /tmp/i.sh correo@ejemplo.cl "Mi negocio"
 ```
 2. En n8n, crear la credencial Postgres `Autix Nota DB` con los datos que mostró el instalador y el host interno de la base.
-3. Importar los dos JSON y elegir esa credencial en los nodos Postgres.
+3. Importar los tres JSON y elegir esa credencial en los nodos Postgres.
 4. Pegar la clave maestra en el nodo **Preparar** de los dos workflows. Cifra las API keys de los clientes: si se pierde o cambia, cada negocio debe volver a conectar la suya. Guardar una copia fuera de n8n.
-5. Publicar los dos workflows.
+5. Publicar los tres workflows.
 
 Para agregar otro negocio, en la base `nota`:
 ```sql
@@ -88,3 +90,23 @@ En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/not
 PGHOST=localhost PGUSER=nota_user PGDATABASE=nota_prueba python3 test/probar.py
 ```
 Emite documentos sin validez tributaria en el sandbox público de OpenFactura. Con `--sin-red` no sale a internet.
+
+## Venta de la app
+
+```
+web -> n8n (autix-nota-compra) -> nota.compra -> Mercado Pago (suscripción mensual) -> listo.html -> cuenta creada
+       n8n (cada 10 min) -> compras que cerraron la página, cancelaciones y pagos caídos
+```
+
+- La cuenta se crea solo cuando la consulta a Mercado Pago devuelve la suscripción autorizada, por el monto y la moneda guardados. Volver a `listo.html` no prueba un pago.
+- La app es una web instalable: lo que se protege es la cuenta, no el archivo.
+- Si el cliente cancela o deja de pagar, usa la app hasta el fin del mes pagado. Después ve sus datos, pero no emite.
+- El token de Mercado Pago sale de la variable `MP_ACCESS_TOKEN` de n8n.
+- La venta está cerrada mientras el precio sea 0: los botones llevan a WhatsApp. Para abrirla o cambiar el precio de los clientes nuevos:
+```sql
+UPDATE nota.planes SET precio_clp = 9990 WHERE plan = 'pro';
+```
+
+En EasyPanel: servicio App `nota-web`, este repositorio, ruta de construcción `/nota/web`, tipo Dockerfile, puerto 80. Las direcciones de la web y de la app están en `web/src/config.js` y al inicio de `app/app.js`; n8n solo acepta compras desde `autix.pro` y `fa2cjf.easypanel.host`.
+
+Desarrollo: `python3 test/servidor.py` y, en `web/`, `npm run dev`.

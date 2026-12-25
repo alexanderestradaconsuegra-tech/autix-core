@@ -134,3 +134,20 @@ CREATE INDEX IF NOT EXISTS movimientos_org_fecha ON nota.movimientos (org_id, fe
 -- Actualizaciones de bases ya instaladas
 ALTER TABLE nota.movimientos ADD COLUMN IF NOT EXISTS iva bigint NOT NULL DEFAULT 0 CHECK (iva >= 0 AND iva < monto);  -- IVA de una factura de compra
 ALTER TABLE nota.documentos ADD COLUMN IF NOT EXISTS lineas jsonb;  -- lo que se escribió al emitir, para repetir el documento sin perder decimales
+
+-- Venta de la app: suscripción mensual con Mercado Pago. suscripcion NULL = negocio sin cobro (los que crea Autix a mano).
+ALTER TABLE nota.negocios ADD COLUMN IF NOT EXISTS suscripcion text CHECK (suscripcion IN ('activa','vencida'));
+ALTER TABLE nota.negocios ADD COLUMN IF NOT EXISTS mp_id text;
+CREATE TABLE IF NOT EXISTS nota.compras (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),   -- external_reference en Mercado Pago
+  negocio      text NOT NULL,
+  email        text NOT NULL,
+  clave_hash   text,                     -- se borra al crear la cuenta
+  monto        int NOT NULL CHECK (monto > 0),
+  estado       text NOT NULL DEFAULT 'creada' CHECK (estado IN ('creada','pagada','cancelada','duplicada')),
+  mp_id        text UNIQUE,
+  org_id       uuid REFERENCES nota.negocios ON DELETE SET NULL,   -- ya puesto al comprar = renovación
+  creado_at    timestamptz NOT NULL DEFAULT now(),
+  revisado_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS compras_revisar ON nota.compras (revisado_at) WHERE estado IN ('creada','pagada');

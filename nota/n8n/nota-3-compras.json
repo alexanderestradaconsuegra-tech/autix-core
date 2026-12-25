@@ -1,0 +1,547 @@
+{
+  "name": "Autix Nota - Compras",
+  "nodes": [
+    {
+      "id": "4c029b4c-8168-5069-ae9b-07c68de3528b",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "autix-nota-compra",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "1a92b83c-c4a4-57bf-a419-1c7e224edbd5"
+    },
+    {
+      "id": "9bbbb5a0-2a28-50f9-a298-4a449afb56df",
+      "name": "Preparar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const e = $input.first().json, b = e.body || {};\nconst o = String((e.headers || {}).origin || '');\nconst datos = b.datos && typeof b.datos === 'object' && !Array.isArray(b.datos) ? b.datos : {};\nreturn [{ json: {\n  accion: typeof b.accion === 'string' ? b.accion.slice(0, 40) : '',\n  datos: JSON.stringify(datos).slice(0, 4000).replace(/\\u0000/g, ''),\n  // Mercado Pago devuelve al comprador a esta dirección: solo sitios de Autix.\n  origen: /^https:\\/\\/([a-z0-9-]+\\.)*(autix\\.pro|fa2cjf\\.easypanel\\.host)$/.test(o) ? o : '',\n} }];"
+      }
+    },
+    {
+      "id": "25db72e3-ab1a-51f3-ab6a-5146b2a23efd",
+      "name": "Lógica",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT nota.compra($1, $2::jsonb, nullif($3, '')) AS r",
+        "options": {
+          "queryReplacement": "={{ [$json.accion, $json.datos, $json.origen] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REEMPLAZAR",
+          "name": "Autix Nota DB"
+        }
+      }
+    },
+    {
+      "id": "04746ff0-d8df-55c2-832d-9f9b9d8a7c2f",
+      "name": "¿Consulta a Mercado Pago?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "57b7be36-1b62-52c2-a7be-144e37087bae",
+              "leftValue": "={{ !!$json.r.http }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "bdba37e4-846c-53c9-af70-d3c39804c084",
+      "name": "¿Es nueva?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "3f74788f-c5e2-5382-8dda-48d1476cae2f",
+              "leftValue": "={{ $json.r.http.method === 'POST' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "78578056-0129-5569-9c7a-4494ed7a4e5b",
+      "name": "Crear suscripción",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.r.http.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.MP_ACCESS_TOKEN }}"
+            },
+            {
+              "name": "X-Idempotency-Key",
+              "value": "={{ $json.r.http.idem }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 45000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.r.http.body) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "29f864a3-af3b-5603-b87a-023ce3ff1808",
+      "name": "Ver suscripción",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -20
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.r.http.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.MP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 45000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "58276d19-dff6-5ee0-b72e-44e1b775b286",
+      "name": "Registrar resultado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        -120
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT nota.compra_resultado($1::jsonb, $2::int, $3::jsonb) AS r",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($('Lógica').item.json.r.ctx), String($json.statusCode || 0), JSON.stringify($json.body || {})] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REEMPLAZAR",
+          "name": "Autix Nota DB"
+        }
+      }
+    },
+    {
+      "id": "6059911c-1ced-539a-940e-c0a9ca56b405",
+      "name": "Responder resultado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -120
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.r) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "24706565-fd47-5eea-beca-8a0c1c185305",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        140
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.r.respuesta) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "261c83d0-be5a-565b-8ecb-14c520c0decd",
+      "name": "Cada 10 minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        360
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "86dc3d58-733e-5afc-9da8-4b850964aa3c",
+      "name": "Por revisar",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        220,
+        360
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT r FROM nota.compras_cola() AS r",
+        "options": {
+          "queryReplacement": ""
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REEMPLAZAR",
+          "name": "Autix Nota DB"
+        }
+      }
+    },
+    {
+      "id": "73e73c36-a47f-5e12-8a13-4282367943c1",
+      "name": "¿Hay alguna?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        360
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b4e37eec-58ae-54cd-98bc-898801c767b0",
+              "leftValue": "={{ !!($json.r && $json.r.http) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "7a1e4f6d-b29c-5f33-9bc0-0c9f5f3b0309",
+      "name": "Revisar suscripción",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        340
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.r.http.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.MP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 45000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "064e4bae-b61a-5f75-8534-c46499f6e942",
+      "name": "Registrar revisión",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        880,
+        340
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT nota.compra_resultado($1::jsonb, $2::int, $3::jsonb) AS r",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($('Por revisar').item.json.r.ctx), String($json.statusCode || 0), JSON.stringify($json.body || {})] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REEMPLAZAR",
+          "name": "Autix Nota DB"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Preparar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar": {
+      "main": [
+        [
+          {
+            "node": "Lógica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lógica": {
+      "main": [
+        [
+          {
+            "node": "¿Consulta a Mercado Pago?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Consulta a Mercado Pago?": {
+      "main": [
+        [
+          {
+            "node": "¿Es nueva?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es nueva?": {
+      "main": [
+        [
+          {
+            "node": "Crear suscripción",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ver suscripción",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear suscripción": {
+      "main": [
+        [
+          {
+            "node": "Registrar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ver suscripción": {
+      "main": [
+        [
+          {
+            "node": "Registrar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar resultado": {
+      "main": [
+        [
+          {
+            "node": "Responder resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada 10 minutos": {
+      "main": [
+        [
+          {
+            "node": "Por revisar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Por revisar": {
+      "main": [
+        [
+          {
+            "node": "¿Hay alguna?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay alguna?": {
+      "main": [
+        [
+          {
+            "node": "Revisar suscripción",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Revisar suscripción": {
+      "main": [
+        [
+          {
+            "node": "Registrar revisión",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Santiago",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}

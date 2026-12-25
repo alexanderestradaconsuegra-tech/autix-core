@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Genera los dos workflows importables. Uso: python3 n8n/generar.py"""
+"""Genera los tres workflows importables. Uso: python3 n8n/generar.py"""
 import json, os, uuid
 AQUI = os.path.dirname(os.path.abspath(__file__))
 uid = lambda s: str(uuid.uuid5(uuid.NAMESPACE_URL, 'autix-nota/' + s))
@@ -67,3 +67,39 @@ guardar('nota-2-cola.json', 'Autix Nota - Cola (reintentos y estado SII)', [
     pg(w, 'Registrar resultado', 1320, 0, RES, val('Pendientes')),
 ], {'Cada 2 minutos': [['Preparar']], 'Preparar': [['Pendientes']], 'Pendientes': [['¿Hay trabajo?']], '¿Hay trabajo?': [['¿Es emisión?'], []],
     '¿Es emisión?': [['Emitir en OpenFactura'], ['Consultar OpenFactura']], 'Emitir en OpenFactura': [['Registrar resultado']], 'Consultar OpenFactura': [['Registrar resultado']]})
+
+# Venta de la app. El token de Mercado Pago sale de la variable MP_ACCESS_TOKEN de n8n.
+RESC = RES.replace('http_resultado', 'compra_resultado')
+def mp(nombre, x, y, post):
+    n = llamada(w, nombre, x, y, post)
+    n['parameters']['headerParameters']['parameters'] = [{'name': 'Authorization', 'value': '=Bearer {{ $env.MP_ACCESS_TOKEN }}'}] + (
+        [{'name': 'X-Idempotency-Key', 'value': '={{ $json.r.http.idem }}'}] if post else [])
+    return n
+w = 'compras'
+guardar('nota-3-compras.json', 'Autix Nota - Compras', [
+    nodo(w, 'Webhook', 'webhook', 2, 0, 0, {'httpMethod': 'POST', 'path': 'autix-nota-compra', 'responseMode': 'responseNode', 'options': {'allowedOrigins': '*'}}, webhookId=uid('webhook-compra')),
+    nodo(w, 'Preparar', 'code', 2, 220, 0, {'jsCode': r"""const e = $input.first().json, b = e.body || {};
+const o = String((e.headers || {}).origin || '');
+const datos = b.datos && typeof b.datos === 'object' && !Array.isArray(b.datos) ? b.datos : {};
+return [{ json: {
+  accion: typeof b.accion === 'string' ? b.accion.slice(0, 40) : '',
+  datos: JSON.stringify(datos).slice(0, 4000).replace(/\u0000/g, ''),
+  // Mercado Pago devuelve al comprador a esta dirección: solo sitios de Autix.
+  origen: /^https:\/\/([a-z0-9-]+\.)*(autix\.pro|fa2cjf\.easypanel\.host)$/.test(o) ? o : '',
+} }];"""}),
+    pg(w, 'Lógica', 440, 0, "SELECT nota.compra($1, $2::jsonb, nullif($3, '')) AS r", '={{ [$json.accion, $json.datos, $json.origen] }}'),
+    si(w, '¿Consulta a Mercado Pago?', 660, 0, '={{ !!$json.r.http }}'),
+    si(w, '¿Es nueva?', 880, -120, "={{ $json.r.http.method === 'POST' }}"),
+    mp('Crear suscripción', 1100, -220, True), mp('Ver suscripción', 1100, -20, False),
+    pg(w, 'Registrar resultado', 1320, -120, RESC, val('Lógica')),
+    nodo(w, 'Responder resultado', 'respondToWebhook', 1.1, 1540, -120, {'respondWith': 'json', 'responseBody': '={{ JSON.stringify($json.r) }}', 'options': {}}),
+    nodo(w, 'Responder', 'respondToWebhook', 1.1, 880, 140, {'respondWith': 'json', 'responseBody': '={{ JSON.stringify($json.r.respuesta) }}', 'options': {}}),
+    nodo(w, 'Cada 10 minutos', 'scheduleTrigger', 1.2, 0, 360, {'rule': {'interval': [{'field': 'minutes', 'minutesInterval': 10}]}}),
+    pg(w, 'Por revisar', 220, 360, 'SELECT r FROM nota.compras_cola() AS r', ''),
+    si(w, '¿Hay alguna?', 440, 360, '={{ !!($json.r && $json.r.http) }}'),
+    mp('Revisar suscripción', 660, 340, False),
+    pg(w, 'Registrar revisión', 880, 340, RESC, val('Por revisar')),
+], {'Webhook': [['Preparar']], 'Preparar': [['Lógica']], 'Lógica': [['¿Consulta a Mercado Pago?']], '¿Consulta a Mercado Pago?': [['¿Es nueva?'], ['Responder']],
+    '¿Es nueva?': [['Crear suscripción'], ['Ver suscripción']], 'Crear suscripción': [['Registrar resultado']], 'Ver suscripción': [['Registrar resultado']],
+    'Registrar resultado': [['Responder resultado']], 'Cada 10 minutos': [['Por revisar']], 'Por revisar': [['¿Hay alguna?']], '¿Hay alguna?': [['Revisar suscripción'], []],
+    'Revisar suscripción': [['Registrar revisión']]})

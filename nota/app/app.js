@@ -1,6 +1,7 @@
 'use strict';
 const API = /^(localhost|127\.)/.test(location.hostname) ? '/webhook/autix-nota' : 'https://n8n-n8n.fa2cjf.easypanel.host/webhook/autix-nota';
 const AYUDA = 'https://wa.me/56992103974';
+const WEB = 'https://market-saas-nota-web.fa2cjf.easypanel.host';   // página de venta: ahí se renueva
 const $ = (s, r = document) => r.querySelector(s);
 
 // ---------- Plantillas: todo valor se escapa, salvo lo que ya salió de html`` ----------
@@ -127,12 +128,17 @@ const vista = () => { const v = location.hash.slice(1); return VISTAS.includes(v
 const ir = v => { if (vista() === v) pinta(true); else location.hash = v; };
 const LISTAS = ['clientes', 'productos', 'equipo'];
 
+// Android y escritorio avisan cuando se puede instalar. En iPhone se hace desde Compartir.
+let instalador = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); instalador = e; if (!S.token && !$('#app input:focus')) pinta(); });
+addEventListener('appinstalled', () => { instalador = null; });
 function pinta(recarga) {
   if (!S.token) { $('#app').innerHTML = vLogin(); return; }
   if (!S.yo) { $('#app').innerHTML = html`<div class="espera"><img src="logo.png" alt="Autix" width="160" height="32"><p>Abriendo tu negocio…</p></div>`; return; }
   const v = vista(), activa = LISTAS.includes(v) ? 'mas' : v;
   $('#app').innerHTML = html`
     ${S.yo.ambiente === 'desarrollo' && html`<p class="prueba">Modo prueba: los documentos no tienen validez</p>`}
+    ${S.yo.suscripcion === 'vencida' && html`<p class="prueba">Tu suscripción está vencida: puedes ver todo, pero no emitir. <a href="${WEB}/#comprar">Renovar</a></p>`}
     <div class="marco">
       <nav aria-label="Principal"><img src="logo.png" alt="Autix" width="120" height="24">
         ${TABS.map(([k, t]) => html`<a href="#${k}" class="${k === 'emitir' ? 'tab-emitir' : ''}" ${activa === k ? new Html('aria-current="page"') : ''}><span>${ico(k)}</span>${t}</a>`)}
@@ -167,6 +173,7 @@ const vLogin = () => html`<main class="login">
     <p class="falla" role="alert"></p>
     <button class="btn">Entrar</button>
   </form>
+  ${instalador && html`<button class="btn claro" data-a="instalar">Instalar la app</button>`}
   <a class="enlace" href="${AYUDA}" target="_blank" rel="noopener">¿No puedes entrar? Escríbenos por WhatsApp</a>
 </main>`;
 
@@ -223,7 +230,7 @@ const V = {
       <div class="filas"><a class="fila" href="#clientes"><span><b>Clientes</b><small>Sus datos para facturar</small></span>${ico('der')}</a><a class="fila" href="#productos"><span><b>Productos y servicios</b><small>Tus precios guardados</small></span>${ico('der')}</a></div>
       ${admin() && html`<div class="filas"><a class="fila" href="#equipo"><span><b>Equipo</b><small>Quién puede entrar y vender</small></span>${ico('der')}</a>${f('negocio', 'Nombre del negocio', y.negocio)}</div>`}
       <div class="filas">${admin() && f('conectar', 'Cuenta de OpenFactura', !y.conectado ? 'Conéctala para emitir' : y.ambiente === 'produccion' ? 'Conectada, documentos válidos' : 'Conectada en modo prueba')}${f('clave', 'Cambiar mi clave', y.email)}</div>
-      <div class="filas"><a class="fila" href="${AYUDA}" target="_blank" rel="noopener"><span><b>Ayuda</b><small>Escríbenos por WhatsApp</small></span>${ico('der')}</a>${f('salir', 'Cerrar sesión', 'En este equipo')}</div>`);
+      <div class="filas"><a class="fila" href="${AYUDA}" target="_blank" rel="noopener"><span><b>Ayuda</b><small>Escríbenos por WhatsApp</small></span>${ico('der')}</a>${instalador && f('instalar', 'Instalar la app', 'En este equipo')}${f('salir', 'Cerrar sesión', 'En este equipo')}</div>`);
   },
   clientes() { vLista('clientes', 'Clientes', 'Nuevo cliente', 'Aún no guardas clientes.'); },
   productos() { vLista('productos', 'Productos y servicios', 'Nuevo producto', 'Guarda lo que más vendes para emitir más rápido.'); },
@@ -539,6 +546,7 @@ const A = {
   clave() {
     abre('Cambiar mi clave', html`<form data-f="clave"><input type="email" autocomplete="username" value="${S.yo.email}" hidden><label>Clave actual<input name="actual" type="password" autocomplete="current-password" required></label><label>Clave nueva<input name="nueva" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label><p class="nota">Mínimo 10 caracteres. Se cierra la sesión en tus otros equipos.</p>${pie('Cambiar clave')}</form>`);
   },
+  async instalar() { const i = instalador; instalador = null; await i.prompt(); pinta(); },
   salir: (x, b) => ocupa(b, async () => { guarda(mio('borrador'), null); await api('logout'); salir(); })
 };
 
