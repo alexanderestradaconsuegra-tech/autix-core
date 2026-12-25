@@ -1,0 +1,7 @@
+:root {
+  --petroleo: #123845; --petroleo-claro: #1a4f60; --tinta: #0c1e27; --papel: #f4fafc; --niebla: #e3f0f4;
+  --cian: #3dd8f0; --gris: #4e6b78; --hielo: #bfe3ec; --hoja: #fbfbf8;
+  --fuente: 'Host Grotesk Variable', system-ui, sans-serif; --mono: 'IBM Plex Mono', monospace;
+  --margen: clamp(20px, 4.4vw, 64px); --display: clamp(46px, 6.6vw, 112px); --titulo: clamp(36px, 4.6vw, 72px);
+  --sombra: 2px 3px 4px rgb(3 16 24 / .16), 8px 14px 24px rgb(3 16 24 / .2), 22px 36px 60px rgb(3 16 24 / .18);
+}

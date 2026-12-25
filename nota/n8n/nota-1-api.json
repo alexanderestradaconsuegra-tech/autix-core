@@ -1,0 +1,368 @@
+{
+  "name": "Autix Nota - API",
+  "nodes": [
+    {
+      "id": "e429df01-455e-51be-8f6f-8dac4696c0e6",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "autix-nota",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "webhookId": "38507315-5cdd-5d07-9d53-8744734e72dc"
+    },
+    {
+      "id": "c5d33c91-2408-5a23-975d-2efd4bb8b201",
+      "name": "Preparar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const CLAVE_MAESTRA = 'CAMBIAR'; // 32+ caracteres. La misma en los dos workflows. No cambiarla después.\nconst b = $input.first().json.body || {};\nconst texto = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');\nconst datos = b.datos && typeof b.datos === 'object' && !Array.isArray(b.datos) ? b.datos : {};\nreturn [{ json: {\n  accion: texto(b.accion, 40),\n  token: texto(b.token, 128),\n  datos: JSON.stringify(datos).replace(/\\\\u0000/g, ''),\n  maestra: CLAVE_MAESTRA === 'CAMBIAR' ? '-' : CLAVE_MAESTRA,\n} }];"
+      }
+    },
+    {
+      "id": "0a7a34a6-61a1-5e44-abc9-4c19e64f1b11",
+      "name": "Lógica",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT nota.api($1, $2, $3::jsonb, $4) AS r",
+        "options": {
+          "queryReplacement": "={{ [$json.accion, $json.token, $json.datos, $json.maestra] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REEMPLAZAR",
+          "name": "Autix Nota DB"
+        }
+      }
+    },
+    {
+      "id": "2ba65abd-99c2-5fce-a09e-1a9d9e7b0515",
+      "name": "¿Llama al proveedor?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ee85cffb-9cdb-53b5-9a1a-c8bbc6c886d6",
+              "leftValue": "={{ !!$json.r.http }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "383222f9-69e4-5e6d-9439-f730c65bbd71",
+      "name": "¿Es emisión?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d4368f32-81b7-5b61-aaf1-85da22e91d1f",
+              "leftValue": "={{ $json.r.http.method === 'POST' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "65a65b94-afce-517e-bddd-376c9a376872",
+      "name": "Emitir en OpenFactura",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.r.http.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $json.r.http.apikey }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.r.http.idem }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 45000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.r.http.body) }}"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "853402e3-f28e-51a3-8b57-3ffa72b3ea77",
+      "name": "Consultar OpenFactura",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        -20
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.r.http.url }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $json.r.http.apikey }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 45000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3d773e9e-acea-5389-9058-edb5c0dabe4d",
+      "name": "Registrar resultado",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        -120
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT nota.http_resultado($1::jsonb, $2::int, $3::jsonb) AS r",
+        "options": {
+          "queryReplacement": "={{ [JSON.stringify($('Lógica').item.json.r.ctx), String($json.statusCode || 0), JSON.stringify($json.body || {})] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "REEMPLAZAR",
+          "name": "Autix Nota DB"
+        }
+      }
+    },
+    {
+      "id": "22dbf2a8-9a28-5757-8be5-fdfe6d7278cf",
+      "name": "Responder resultado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        -120
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.r) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "58a64cc3-f900-58e3-8525-d189d03fea01",
+      "name": "Responder",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        140
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json.r.respuesta) }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Preparar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar": {
+      "main": [
+        [
+          {
+            "node": "Lógica",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lógica": {
+      "main": [
+        [
+          {
+            "node": "¿Llama al proveedor?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Llama al proveedor?": {
+      "main": [
+        [
+          {
+            "node": "¿Es emisión?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es emisión?": {
+      "main": [
+        [
+          {
+            "node": "Emitir en OpenFactura",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Consultar OpenFactura",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Emitir en OpenFactura": {
+      "main": [
+        [
+          {
+            "node": "Registrar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar OpenFactura": {
+      "main": [
+        [
+          {
+            "node": "Registrar resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Registrar resultado": {
+      "main": [
+        [
+          {
+            "node": "Responder resultado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Santiago",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}
