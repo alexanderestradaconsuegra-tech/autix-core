@@ -25,7 +25,7 @@ small { font-size: .875rem; color: var(--gris); }
 .falla { color: var(--rojo); font-weight: 600; }
 
 /* Marco: barra inferior en celular, lateral en escritorio */
-.prueba { background: var(--hielo); color: var(--tinta); text-align: center; font-size: .875rem; font-weight: 600; padding: calc(.375rem + env(safe-area-inset-top, 0px)) 1rem .375rem; }
+.prueba { display: block; width: 100%; border: 0; background: var(--hielo); color: var(--tinta); text-align: center; font-size: .875rem; font-weight: 600; padding: calc(.375rem + env(safe-area-inset-top, 0px)) 1rem .375rem; }
 main { display: grid; gap: 1rem; align-content: start; padding: 1.5rem 1.125rem calc(var(--barra) + var(--abajo) + 2rem); max-width: 46rem; margin: 0 auto; width: 100%; }
 main > *, .hoja > *, form > *, .dos > div > * { min-width: 0; }
 main h2 { margin-top: .75rem; }
@@ -137,7 +137,7 @@ dt { flex: none; } dd { text-align: right; min-width: 0; overflow-wrap: anywhere
 .oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .v-emitir:has(.rapido) { padding-top: .875rem; padding-bottom: calc(var(--barra) + var(--abajo) + .5rem); max-width: 28rem; }
 .rapido { --aviso: 0rem; display: flex; flex-direction: column; gap: .75rem; min-height: calc(100dvh - var(--barra) - var(--abajo) - 1.375rem - var(--aviso)); }
-.prueba + .marco .rapido { --aviso: 2.0625rem; }
+#banda:has(.prueba) + .marco .rapido { --aviso: 2.0625rem; }
 #quien { display: grid; gap: .5rem; min-width: 0; } #quien:empty { display: none; }
 #quien .fila { min-height: 3.5rem; padding-block: .5rem; } #quien .filtros button { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; background: var(--hielo); flex: none; }
 .repite { background: var(--hielo) !important; border-color: var(--hielo) !important; }
@@ -166,6 +166,7 @@ dialog::backdrop { background: rgb(12 30 39 / .6); }
 .login > * { width: 100%; max-width: 25rem; } .login img { width: 11.25rem; justify-self: start; margin-left: max(0px, (100% - 25rem) / 2); }
 .login h1 { font-size: clamp(2rem, 9vw, 2.75rem); letter-spacing: -.045em; margin: 1.5rem 0 .75rem; }
 .login .papel { border-radius: var(--radio); padding: 1.25rem; }
+.login .btn.claro { background: none; color: var(--papel); box-shadow: inset 0 0 0 1.5px var(--bruma); }
 .login .enlace { color: var(--papel); justify-self: center; } .login > .enlace:focus-visible { outline-color: var(--cian); }
 .espera { display: grid; gap: 1.5rem; place-content: center; text-align: center; }
 .espera img { margin: auto; }

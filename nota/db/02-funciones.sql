@@ -64,6 +64,25 @@ BEGIN
   RETURN json_build_object('ok', true, 'token', t);
 END $$;
 
+-- Cuenta gratis desde la app: crea el negocio y deja la sesión abierta.
+CREATE OR REPLACE FUNCTION nota.registrar(p jsonb) RETURNS json LANGUAGE plpgsql AS $$
+DECLARE v text := lower(nota.txt(p, 'email', 120)); r json;
+BEGIN
+  IF nota.txt(p, 'negocio', 80) IS NULL THEN PERFORM nota.falla('negocio', 'Escribe el nombre del negocio.'); END IF;
+  IF v IS NULL OR v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN PERFORM nota.falla('email', 'Revisa el correo.'); END IF;
+  IF length(coalesce(p->>'clave', '')) NOT BETWEEN 10 AND 72 THEN PERFORM nota.falla('clave', 'La clave debe tener entre 10 y 72 caracteres.'); END IF;
+  PERFORM pg_advisory_xact_lock(hashtext('nota.registrar'));
+  IF EXISTS (SELECT 1 FROM nota.usuarios WHERE email = v) THEN   -- ya la había creado: si la clave es la suya, entra
+    r := nota.login(p);
+    IF (r->>'ok')::boolean OR r->>'error' <> 'credenciales' THEN RETURN r; END IF;
+    RETURN json_build_object('ok', false, 'error', 'existe', 'mensaje', 'Ese correo ya tiene una cuenta. Entra con tu clave.');
+  END IF;
+  IF (SELECT count(*) FROM nota.negocios WHERE creado_at > now() - interval '1 hour') >= 100 THEN
+    PERFORM nota.falla('limite', 'Hay demasiados registros en este momento. Intenta en una hora.'); END IF;
+  PERFORM nota.crear_negocio(nota.txt(p, 'negocio', 80), v, p->>'clave');
+  RETURN nota.login(p);
+END $$;
+
 CREATE OR REPLACE FUNCTION nota.url_dte(p_ambiente text) RETURNS text LANGUAGE sql IMMUTABLE AS
 $$ SELECT CASE p_ambiente WHEN 'produccion' THEN 'https://api.haulmer.com' ELSE 'https://dev-api.haulmer.com' END || '/v2/dte' $$;
 
@@ -107,13 +126,22 @@ CREATE OR REPLACE FUNCTION nota.emisor_json(n nota.negocios, p_boleta boolean) R
       'Acteco', n.acteco, 'CdgSIISucur', n.sucursal_sii, 'DirOrigen', left(n.direccion, 60), 'CmnaOrigen', left(n.comuna, 20))
   END $$;
 
+-- Boletas y facturas del mes. En producción se suma por RUT: abrir otra cuenta no da otro cupo gratis.
+CREATE OR REPLACE FUNCTION nota.usados(n nota.negocios) RETURNS int LANGUAGE sql STABLE AS $$
+  SELECT count(*)::int FROM nota.documentos d WHERE d.estado <> 'error' AND d.tipo_dte <> 61 AND d.ambiente = n.ambiente
+    AND d.fecha >= date_trunc('month', nota.hoy()) AND (d.org_id = n.org_id
+      OR n.ambiente = 'produccion' AND d.org_id IN (SELECT org_id FROM nota.negocios WHERE rut = n.rut AND ambiente = 'produccion')) $$;
+
+-- NULL = sin límite. Los documentos de prueba no gastan el cupo del plan: tienen un tope propio.
+CREATE OR REPLACE FUNCTION nota.limite(n nota.negocios) RETURNS int LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN docs_mes IS NOT NULL AND n.ambiente = 'desarrollo' THEN 30 ELSE docs_mes END FROM nota.planes WHERE plan = n.plan $$;
+
 CREATE OR REPLACE FUNCTION nota.validar_cupo(n nota.negocios) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE lim int; usados int;
+DECLARE lim int := nota.limite(n);
 BEGIN
-  SELECT docs_mes INTO lim FROM nota.planes WHERE plan = n.plan;
-  SELECT count(*) INTO usados FROM nota.documentos WHERE org_id = n.org_id AND estado <> 'error' AND tipo_dte <> 61
-    AND ambiente = n.ambiente AND date_trunc('month', fecha) = date_trunc('month', nota.hoy());
-  IF usados >= lim THEN PERFORM nota.falla('limite_plan', format('Tu plan incluye %s documentos al mes.', lim)); END IF;
+  IF nota.usados(n) >= lim THEN PERFORM nota.falla('limite_plan', CASE WHEN n.ambiente = 'desarrollo'
+    THEN format('Llegaste a los %s documentos de prueba de este mes. Conecta tu cuenta de OpenFactura para emitir de verdad.', lim)
+    ELSE format('Ya usaste tus %s documentos gratis de este mes.', lim) END); END IF;
 END $$;
 
 -- datos: {clave, tipo:'factura'|'boleta', cliente_id?, condicion?, vence?, items:[{item_id | nombre, precio, cantidad, incluye_iva, afecto}]}
@@ -129,7 +157,6 @@ BEGIN
   SELECT * INTO n FROM nota.negocios WHERE org_id = n.org_id FOR UPDATE;
   SELECT * INTO d FROM nota.documentos WHERE org_id = n.org_id AND clave = v_clave;
   IF FOUND THEN RETURN json_build_object('respuesta', json_build_object('ok', true, 'repetido', true, 'documento', nota.doc_json(d))); END IF;
-  IF n.suscripcion = 'vencida' THEN PERFORM nota.falla('suscripcion', 'Tu suscripción está vencida. Renuévala para volver a emitir.'); END IF;
   IF n.apikey_cif IS NULL THEN PERFORM nota.falla('sin_conexion', 'Primero conecta tu cuenta de OpenFactura.'); END IF;
   PERFORM nota.validar_cupo(n);
 
@@ -260,13 +287,14 @@ CREATE OR REPLACE FUNCTION nota.accion(p_accion text, p_token text, p jsonb, p_m
 DECLARE u nota.usuarios; n nota.negocios; c nota.clientes; i nota.items; d nota.documentos; r json; v text; lim int;
 BEGIN
   IF p_accion = 'login' THEN RETURN json_build_object('respuesta', nota.login(p)); END IF;
+  IF p_accion = 'registrar' THEN RETURN json_build_object('respuesta', nota.registrar(p)); END IF;
 
   -- El negocio sale de la sesión, nunca de lo que manda el navegador.
   SELECT us.* INTO u FROM nota.sesiones s JOIN nota.usuarios us ON us.id = s.usuario_id
     WHERE s.token_hash = digest(coalesce(p_token, ''), 'sha256') AND s.expira_at > now() AND us.activo;
   IF FOUND THEN SELECT * INTO n FROM nota.negocios WHERE org_id = u.org_id AND activo; END IF;
   IF n.org_id IS NULL THEN PERFORM nota.falla('sesion', 'Tu sesión expiró. Ingresa de nuevo.'); END IF;
-  IF p_accion IN ('conectar','anular','negocio_guardar','usuarios','usuario_guardar','libro') AND u.rol <> 'admin' THEN PERFORM nota.falla('permiso', 'Solo un administrador puede hacer esto.'); END IF;
+  IF p_accion IN ('conectar','probar','anular','negocio_guardar','usuarios','usuario_guardar','libro') AND u.rol <> 'admin' THEN PERFORM nota.falla('permiso', 'Solo un administrador puede hacer esto.'); END IF;
   lim := least(greatest(coalesce((p->>'limite')::int, 50), 1), 200);
 
   CASE p_accion
@@ -275,14 +303,20 @@ BEGIN
     r := '{}';
   WHEN 'yo' THEN
     r := json_build_object('email', u.email, 'rol', u.rol, 'negocio', n.nombre, 'plan', n.plan, 'ambiente', n.ambiente,
-      'conectado', n.apikey_cif IS NOT NULL, 'rut', n.rut, 'razon_social', n.razon_social, 'suscripcion', n.suscripcion);
+      'conectado', n.apikey_cif IS NOT NULL, 'rut', n.rut, 'razon_social', n.razon_social, 'suscripcion', n.suscripcion,
+      'usados', nota.usados(n), 'limite', nota.limite(n), 'gratis', (SELECT docs_mes FROM nota.planes WHERE plan = 'gratis'),
+      'precio', (SELECT precio_clp FROM nota.planes WHERE plan = 'pro'));
   WHEN 'clave_cambiar' THEN
     IF crypt(left(coalesce(p->>'actual', ''), 72), u.clave_hash) <> u.clave_hash THEN PERFORM nota.falla('credenciales', 'La clave actual no es correcta.'); END IF;
     IF length(coalesce(p->>'nueva', '')) NOT BETWEEN 10 AND 72 THEN PERFORM nota.falla('clave', 'La clave nueva debe tener entre 10 y 72 caracteres.'); END IF;
     UPDATE nota.usuarios SET clave_hash = crypt(p->>'nueva', gen_salt('bf', 10)) WHERE id = u.id;
     DELETE FROM nota.sesiones WHERE usuario_id = u.id AND token_hash <> digest(p_token, 'sha256');  -- cierra los otros equipos
     r := '{}';
-  WHEN 'conectar' THEN
+  WHEN 'conectar', 'probar' THEN
+    IF p_accion = 'probar' THEN   -- empresa de ejemplo: la key pública del sandbox que Haulmer publica en su documentación
+      IF n.apikey_cif IS NOT NULL THEN PERFORM nota.falla('conectado', 'El negocio ya tiene una cuenta conectada.'); END IF;
+      p := '{"apikey":"928e15a2d14d4a6292345f04960f4bd3","ambiente":"desarrollo"}';
+    END IF;
     v := nota.txt(p, 'apikey');
     IF v !~ '^[A-Za-z0-9_-]{20,128}$' OR v IS NULL THEN PERFORM nota.falla('apikey', 'La API key no tiene un formato válido.'); END IF;
     IF coalesce(p->>'ambiente', '') NOT IN ('desarrollo','produccion') THEN PERFORM nota.falla('ambiente', 'Ambiente inválido.'); END IF;
@@ -548,43 +582,37 @@ BEGIN
 END $$;
 
 -- ---------- Venta de la app ----------
--- La llama la web pública, sin sesión. p_origen: dirección de la web, ya validada en n8n.
+-- 'precio' y 'estado' son públicos. 'comprar' exige la sesión de un administrador. p_origen: dirección de la app, ya validada en n8n.
 CREATE OR REPLACE FUNCTION nota.compra(p_accion text, p jsonb, p_origen text) RETURNS json LANGUAGE plpgsql AS $$
-DECLARE precio int; c nota.compras; u nota.usuarios; v text; j json; org uuid; cod text;
+DECLARE precio int; c nota.compras; u nota.usuarios; n nota.negocios; v text; cod text;
 BEGIN
   SELECT precio_clp INTO precio FROM nota.planes WHERE plan = 'pro';
   IF p_accion = 'precio' THEN RETURN json_build_object('respuesta', json_build_object('ok', true, 'precio', precio)); END IF;
 
   IF p_accion = 'estado' THEN
     SELECT * INTO c FROM nota.compras WHERE id = (p->>'id')::uuid;
-    IF NOT FOUND THEN PERFORM nota.falla('compra', 'No encontramos esa compra.'); END IF;
+    IF NOT FOUND THEN PERFORM nota.falla('compra', 'No encontramos ese pago.'); END IF;
     IF c.estado = 'creada' AND c.mp_id IS NOT NULL THEN RETURN nota.compra_http(c); END IF;
     RETURN json_build_object('respuesta', json_build_object('ok', true, 'estado', c.estado));
   END IF;
 
   IF p_accion <> 'comprar' THEN PERFORM nota.falla('accion', 'Acción desconocida.'); END IF;
-  IF precio <= 0 THEN PERFORM nota.falla('precio', 'La venta en línea todavía no está abierta. Escríbenos por WhatsApp.'); END IF;
-  IF p_origen IS NULL THEN PERFORM nota.falla('origen', 'Abre esta página desde el sitio de Autix Nota.'); END IF;
-  v := lower(nota.txt(p, 'email'));
-  IF v IS NULL OR v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN PERFORM nota.falla('email', 'Revisa el correo.'); END IF;
-  IF nota.txt(p, 'negocio', 80) IS NULL THEN PERFORM nota.falla('negocio', 'Falta el nombre del negocio.'); END IF;
-  IF length(coalesce(p->>'clave', '')) NOT BETWEEN 10 AND 72 THEN PERFORM nota.falla('clave', 'La clave debe tener entre 10 y 72 caracteres.'); END IF;
-  PERFORM pg_advisory_xact_lock(hashtext('nota.compra'));
-  IF (SELECT count(*) FILTER (WHERE email = v) >= 6 OR count(*) FILTER (WHERE creado_at > now() - interval '1 hour') >= 60
-      FROM nota.compras WHERE creado_at > now() - interval '1 day') THEN PERFORM nota.falla('limite', 'Demasiados intentos. Prueba más tarde o escríbenos por WhatsApp.'); END IF;
-
-  SELECT * INTO u FROM nota.usuarios WHERE email = v;
-  IF FOUND THEN   -- solo sirve para renovar, y con la clave de esa cuenta
-    j := nota.login(jsonb_build_object('email', v, 'clave', p->>'clave'));   -- cuenta los fallos y bloquea
-    DELETE FROM nota.sesiones WHERE token_hash = digest(coalesce(j->>'token', ''), 'sha256');
-    IF (j->>'ok')::boolean AND u.rol = 'admin' THEN SELECT org_id INTO org FROM nota.negocios WHERE org_id = u.org_id AND suscripcion = 'vencida'; END IF;
-    IF org IS NULL THEN RETURN json_build_object('respuesta', json_build_object('ok', false, 'error', 'existe', 'mensaje', 'Ese correo ya tiene una cuenta. Entra a la app con tu clave.')); END IF;
-  END IF;
-  INSERT INTO nota.compras (negocio, email, clave_hash, monto, org_id)
-    VALUES (nota.txt(p, 'negocio', 80), v, CASE WHEN org IS NULL THEN crypt(p->>'clave', gen_salt('bf', 10)) END, precio, org) RETURNING * INTO c;
+  SELECT us.* INTO u FROM nota.sesiones s JOIN nota.usuarios us ON us.id = s.usuario_id
+    WHERE s.token_hash = digest(coalesce(p->>'token', ''), 'sha256') AND s.expira_at > now() AND us.activo;
+  IF FOUND THEN SELECT * INTO n FROM nota.negocios WHERE org_id = u.org_id AND activo FOR UPDATE; END IF;
+  IF n.org_id IS NULL THEN PERFORM nota.falla('sesion', 'Tu sesión expiró. Ingresa de nuevo.'); END IF;
+  IF u.rol <> 'admin' THEN PERFORM nota.falla('permiso', 'Solo un administrador puede hacer esto.'); END IF;
+  IF n.plan = 'pro' THEN PERFORM nota.falla('plan', 'El negocio ya tiene el plan Pro.'); END IF;
+  IF precio <= 0 THEN PERFORM nota.falla('precio', 'El pago en línea todavía no está abierto. Escríbenos por WhatsApp.'); END IF;
+  IF p_origen IS NULL THEN PERFORM nota.falla('origen', 'Abre la app desde su dirección de siempre.'); END IF;
+  v := lower(coalesce(nota.txt(p, 'email', 120), u.email));   -- el de su cuenta de Mercado Pago, que puede ser otro
+  IF v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN PERFORM nota.falla('email', 'Revisa el correo.'); END IF;
+  IF (SELECT count(*) FROM nota.compras WHERE org_id = n.org_id AND creado_at > now() - interval '1 day') >= 6 THEN
+    PERFORM nota.falla('limite', 'Demasiados intentos. Prueba mañana o escríbenos por WhatsApp.'); END IF;
+  INSERT INTO nota.compras (negocio, email, monto, org_id) VALUES (n.nombre, v, precio, n.org_id) RETURNING * INTO c;
   RETURN json_build_object('http', json_build_object('method', 'POST', 'url', 'https://api.mercadopago.com/preapproval', 'idem', c.id,
       'body', json_build_object('reason', 'Autix Nota, plan mensual', 'external_reference', c.id, 'payer_email', v, 'status', 'pending',
-        'back_url', p_origen || '/listo.html?c=' || c.id,
+        'back_url', p_origen || '/?pago=' || c.id,
         'auto_recurring', json_build_object('frequency', 1, 'frequency_type', 'months', 'transaction_amount', precio, 'currency_id', 'CLP'))),
     'ctx', json_build_object('que', 'crear', 'id', c.id));
 EXCEPTION
@@ -601,7 +629,7 @@ CREATE OR REPLACE FUNCTION nota.compra_http(c nota.compras) RETURNS json LANGUAG
 
 -- La única fuente de verdad es la respuesta de Mercado Pago a nuestra consulta.
 CREATE OR REPLACE FUNCTION nota.compra_resultado(p_ctx jsonb, p_status int, b jsonb) RETURNS json LANGUAGE plpgsql AS $$
-DECLARE c nota.compras; o uuid; st text;
+DECLARE c nota.compras; n nota.negocios; st text;
 BEGIN
   IF jsonb_typeof(b) IS DISTINCT FROM 'object' THEN b := '{}'; END IF;
   SELECT * INTO c FROM nota.compras WHERE id = (p_ctx->>'id')::uuid FOR UPDATE;
@@ -619,23 +647,20 @@ BEGIN
   END IF;
   st := b->>'status';
   IF c.estado = 'creada' AND st = 'authorized' AND (b#>>'{auto_recurring,transaction_amount}')::numeric = c.monto AND b#>>'{auto_recurring,currency_id}' = 'CLP' THEN
-    c.estado := 'pagada';
-    IF c.org_id IS NOT NULL THEN
-      UPDATE nota.negocios SET suscripcion = 'activa', mp_id = c.mp_id WHERE org_id = c.org_id;
-    ELSIF EXISTS (SELECT 1 FROM nota.usuarios WHERE email = c.email) THEN
+    SELECT * INTO n FROM nota.negocios WHERE org_id = c.org_id FOR UPDATE;
+    IF n.org_id IS NULL OR n.suscripcion = 'activa' THEN
       c.estado := 'duplicada';   -- pagó dos veces: hay que anular una suscripción a mano
       RAISE WARNING 'nota.compra: suscripción duplicada %', c.id;
     ELSE
-      INSERT INTO nota.negocios (nombre, plan, suscripcion, mp_id) VALUES (c.negocio, 'pro', 'activa', c.mp_id) RETURNING org_id INTO o;
-      INSERT INTO nota.usuarios (org_id, email, clave_hash) VALUES (o, c.email, c.clave_hash);
-      c.org_id := o;
+      c.estado := 'pagada';
+      UPDATE nota.negocios SET plan = 'pro', suscripcion = 'activa', mp_id = c.mp_id WHERE org_id = c.org_id;
     END IF;
   ELSIF c.estado = 'creada' AND st = 'cancelled' THEN c.estado := 'cancelada';
-  ELSIF c.estado = 'pagada' THEN   -- si cancela o deja de pagar, usa la app hasta el fin del mes ya pagado
-    UPDATE nota.negocios SET suscripcion = CASE WHEN st = 'authorized' THEN 'activa' ELSE 'vencida' END
+  ELSIF c.estado = 'pagada' THEN   -- si cancela o deja de pagar, sigue en Pro hasta el fin del mes pagado y después vuelve al plan gratis
+    UPDATE nota.negocios SET (plan, suscripcion) = (SELECT CASE WHEN st = 'authorized' THEN 'pro' ELSE 'gratis' END, CASE WHEN st = 'authorized' THEN 'activa' ELSE 'vencida' END)
       WHERE org_id = c.org_id AND mp_id = c.mp_id AND (st = 'authorized' OR st IN ('paused','cancelled') AND coalesce((b->>'next_payment_date')::timestamptz, now()) <= now());
   END IF;
-  UPDATE nota.compras SET estado = c.estado, org_id = c.org_id, clave_hash = CASE WHEN c.estado = 'creada' THEN clave_hash END WHERE id = c.id;
+  UPDATE nota.compras SET estado = c.estado WHERE id = c.id;
   RETURN json_build_object('ok', true, 'estado', c.estado);
 END $$;
 

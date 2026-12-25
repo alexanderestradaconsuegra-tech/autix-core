@@ -14,7 +14,7 @@ App web -> n8n (1 webhook) -> PostgreSQL (toda la lógica) -> n8n -> OpenFactura
 | `db/instalar.sh` | Instalador para la consola de EasyPanel |
 | `n8n/nota-1-api.json` | Workflow del webhook `/webhook/autix-nota` |
 | `n8n/nota-2-cola.json` | Workflow programado |
-| `n8n/nota-3-compras.json` | Venta de la app: suscripción con Mercado Pago |
+| `n8n/nota-3-compras.json` | Plan Pro: suscripción con Mercado Pago |
 | `n8n/generar.py` | Genera los tres JSON. Editar aquí, no en los JSON |
 | `app/` | App web instalable en el celular, sin dependencias ni compilación |
 | `web/` | Página de venta (Vite). `npm run build` genera `dist/` |
@@ -51,7 +51,9 @@ En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/not
 
 | Acción | Datos |
 |---|---|
-| `login` / `logout` / `yo` | `email`, `clave` / — / — |
+| `registrar` | `negocio`, `email`, `clave`. Crea un negocio con plan gratis y devuelve la sesión |
+| `login` / `logout` / `yo` | `email`, `clave` / — / —. `yo` incluye `plan`, `usados`, `limite` y `precio` |
+| `probar` | —. Conecta la empresa de ejemplo del sandbox público de OpenFactura |
 | `clave_cambiar` | `actual`, `nueva` (10 a 72). Cierra la sesión en los otros equipos |
 | `conectar` | `apikey`, `ambiente` (`desarrollo` o `produccion`). Carga los datos del emisor |
 | `negocio_guardar` | `nombre` |
@@ -82,7 +84,8 @@ En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/not
 - Anula documentos completos. No hay notas de crédito parciales, pagos parciales, descuentos ni guías de despacho.
 - Con varios productos con IVA incluido, el total de una factura puede variar en $1 o más por redondeo, porque la factura se detalla en neto.
 - El webhook no limita peticiones por IP. El login se bloquea 15 minutos tras 5 fallos por usuario.
-- Los precios de los planes (`nota.planes`) están en 0 y aún no se cobran.
+- El correo no se verifica al registrarse y la clave no se recupera sola: hay que cambiarla a mano en la base.
+- La empresa de ejemplo es un sandbox público y compartido: ahí solo van datos inventados.
 
 ## Pruebas
 
@@ -91,22 +94,24 @@ PGHOST=localhost PGUSER=nota_user PGDATABASE=nota_prueba python3 test/probar.py
 ```
 Emite documentos sin validez tributaria en el sandbox público de OpenFactura. Con `--sin-red` no sale a internet.
 
-## Venta de la app
+## Planes y venta
 
 ```
-web -> n8n (autix-nota-compra) -> nota.compra -> Mercado Pago (suscripción mensual) -> listo.html -> cuenta creada
-       n8n (cada 10 min) -> compras que cerraron la página, cancelaciones y pagos caídos
+web -> app (#crear) -> cuenta gratis -> empresa de ejemplo -> conecta OpenFactura -> 5 documentos al mes -> Pro
+app -> n8n (autix-nota-compra) -> nota.compra -> Mercado Pago (suscripción mensual) -> app (?pago=id) -> plan Pro
+       n8n (cada 10 min) -> pagos sin confirmar, cancelaciones y pagos caídos
 ```
 
-- La cuenta se crea solo cuando la consulta a Mercado Pago devuelve la suscripción autorizada, por el monto y la moneda guardados. Volver a `listo.html` no prueba un pago.
-- La app es una web instalable: lo que se protege es la cuenta, no el archivo.
-- Si el cliente cancela o deja de pagar, usa la app hasta el fin del mes pagado. Después ve sus datos, pero no emite.
+- Gratis: 5 boletas o facturas al mes en producción, sumadas por RUT. No cuentan las notas de crédito ni los documentos de prueba, que tienen un tope propio de 30.
+- Al llegar al límite la app conserva el borrador y ofrece Pro.
+- Pro se activa solo cuando la consulta a Mercado Pago devuelve la suscripción autorizada, por el monto y la moneda guardados. Volver a la app no prueba un pago.
+- Si el cliente cancela o deja de pagar, sigue en Pro hasta el fin del mes pagado y después vuelve al plan gratis.
 - El token de Mercado Pago sale de la variable `MP_ACCESS_TOKEN` de n8n.
-- La venta está cerrada mientras el precio sea 0: los botones llevan a WhatsApp. Para abrirla o cambiar el precio de los clientes nuevos:
+- Con precio 0 no hay pago en línea: la app lleva a WhatsApp. El precio escrito en la web se corrige solo con el de la base. Para cambiarlo a los clientes nuevos:
 ```sql
 UPDATE nota.planes SET precio_clp = 9990 WHERE plan = 'pro';
 ```
 
-En EasyPanel: servicio App `nota-web`, este repositorio, ruta de construcción `/nota/web`, tipo Dockerfile, puerto 80. Las direcciones de la web y de la app están en `web/src/config.js` y al inicio de `app/app.js`; n8n solo acepta compras desde `autix.pro` y `fa2cjf.easypanel.host`.
+En EasyPanel: servicio App `nota-web`, este repositorio, ruta de construcción `/nota/web`, tipo Dockerfile, puerto 80. La dirección de la app está en los enlaces de `web/src/sections/` y la de la web en `web/index.html` (imagen para compartir); n8n solo acepta compras desde `autix.pro` y `fa2cjf.easypanel.host`.
 
 Desarrollo: `python3 test/servidor.py` y, en `web/`, `npm run dev`.

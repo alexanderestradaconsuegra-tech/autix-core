@@ -142,12 +142,12 @@ CREATE TABLE IF NOT EXISTS nota.compras (
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),   -- external_reference en Mercado Pago
   negocio      text NOT NULL,
   email        text NOT NULL,
-  clave_hash   text,                     -- se borra al crear la cuenta
   monto        int NOT NULL CHECK (monto > 0),
   estado       text NOT NULL DEFAULT 'creada' CHECK (estado IN ('creada','pagada','cancelada','duplicada')),
   mp_id        text UNIQUE,
-  org_id       uuid REFERENCES nota.negocios ON DELETE SET NULL,   -- ya puesto al comprar = renovación
+  org_id       uuid REFERENCES nota.negocios ON DELETE SET NULL,
   creado_at    timestamptz NOT NULL DEFAULT now(),
   revisado_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS compras_revisar ON nota.compras (revisado_at) WHERE estado IN ('creada','pagada');
+ALTER TABLE nota.compras DROP COLUMN IF EXISTS clave_hash;   -- la cuenta ya existe al pagar

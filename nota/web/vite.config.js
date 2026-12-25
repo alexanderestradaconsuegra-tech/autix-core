@@ -10,7 +10,7 @@ const secciones = {
 
 export default {
   plugins: [secciones],
-  build: { rolldownOptions: { input: ['index.html', 'listo.html'] }, chunkSizeWarningLimit: 900 },
+  build: { chunkSizeWarningLimit: 900 },
   server: { proxy: { '/webhook': 'http://127.0.0.1:8099' } },
   preview: { proxy: { '/webhook': 'http://127.0.0.1:8099' } },
 };

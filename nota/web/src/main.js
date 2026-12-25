@@ -4,8 +4,9 @@ import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { montarPalco } from './motion/palco.js';
-import { montarEmitir, montarIva, montarCaja, montarTicket, montarPrecios, montarNav } from './motion/secciones.js';
-import { montarCompra } from './compra.js';
+import { montarEmitir, montarIva, montarCaja, montarTicket, montarPasos, montarPrecios, montarNav } from './motion/secciones.js';
+import { montarPrecio } from './config.js';
+import { montarProbar, montarFija } from './probar.js';
 
 gsap.registerPlugin(ScrollTrigger);
 ScrollTrigger.config({ ignoreMobileResize: true });
@@ -16,16 +17,16 @@ const g = Object.assign(document.createElement('canvas'), { width: 180, height: 
 for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() * 255; d.data[i + 3] = 255; }
 x.putImageData(d, 0, 0); document.documentElement.style.setProperty('--grano', `url(${g.toDataURL()})`);
 
-montarCompra();
+montarPrecio(); montarProbar(op); montarFija();
 await montarPalco(op);
 if (!op.reducido) { montarEmitir(); montarIva(); }
 montarCaja(op);
-if (!op.reducido) { montarTicket(op); montarPrecios(); }
+if (!op.reducido) { montarTicket(op); montarPasos(); montarPrecios(); }
 montarNav();
 ScrollTrigger.refresh();
 
 if (!op.reducido) {   // siempre después de crear los tramos fijos: Lenis guarda el largo de la página
-  const lenis = new Lenis({ anchors: true, prevent: n => n.closest?.('dialog') });
+  const lenis = new Lenis({ anchors: true });
   lenis.on('scroll', ScrollTrigger.update);
   gsap.ticker.add(t => lenis.raf(t * 1000)); gsap.ticker.lagSmoothing(0);
 }

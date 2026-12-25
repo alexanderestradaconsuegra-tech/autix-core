@@ -1,7 +1,6 @@
 'use strict';
 const API = /^(localhost|127\.)/.test(location.hostname) ? '/webhook/autix-nota' : 'https://n8n-n8n.fa2cjf.easypanel.host/webhook/autix-nota';
 const AYUDA = 'https://wa.me/56992103974';
-const WEB = 'https://market-saas-nota-web.fa2cjf.easypanel.host';   // página de venta: ahí se renueva
 const $ = (s, r = document) => r.querySelector(s);
 
 // ---------- Plantillas: todo valor se escapa, salvo lo que ya salió de html`` ----------
@@ -84,17 +83,21 @@ const admin = () => S.yo.rol === 'admin';
 
 // ---------- Red ----------
 // error 'red' = no sabemos si el servidor alcanzó a hacerlo.
-async function api(accion, datos = {}) {
-  const token = S.token, corte = new AbortController(), reloj = setTimeout(() => corte.abort(), 60000);
+async function manda(url, cuerpo) {
+  const corte = new AbortController(), reloj = setTimeout(() => corte.abort(), 60000);
   let r;
   try {
-    const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion, token: token || '', datos }), signal: corte.signal });
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo), signal: corte.signal });
     r = res.ok ? await res.json() : null;
   } catch { r = null; } finally { clearTimeout(reloj); }
-  if (!r || typeof r.ok !== 'boolean') return { ok: false, error: 'red', mensaje: 'No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.' };
+  return r && typeof r.ok === 'boolean' ? r : { ok: false, error: 'red', mensaje: 'No hay conexión con el servidor. Revisa tu internet e intenta de nuevo.' };
+}
+async function api(accion, datos = {}) {
+  const token = S.token, r = await manda(API, { accion, token: token || '', datos });
   if (r.error === 'sesion' && token && token === S.token) { salir(r.mensaje); }
   return r;
 }
+const compra = (accion, datos) => manda(API + '-compra', { accion, datos });
 function salir(mensaje) {
   guarda('token', null); limpia(); S.token = null; cierra(); pinta();
   if (mensaje) avisa(mensaje);
@@ -132,13 +135,22 @@ const LISTAS = ['clientes', 'productos', 'equipo'];
 let instalador = null;
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); instalador = e; if (!S.token && !$('#app input:focus')) pinta(); });
 addEventListener('appinstalled', () => { instalador = null; });
+const instalada = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// Una sola franja: o está probando, o le queda cupo gratis.
+function vBanda() {
+  const y = S.yo, q = Math.max(0, y.limite - y.usados);
+  if (!y.conectado) return '';
+  const [a, t, accion] = y.ambiente === 'desarrollo' ? ['conectar', 'Modo prueba, sin validez', 'Conectar mi empresa']
+    : y.limite != null ? ['pro', q ? `Te quedan ${q} de ${y.limite} gratis` : `Usaste tus ${y.limite} gratis del mes`, y.suscripcion === 'vencida' ? 'Renovar Pro' : 'Pasar a Pro'] : [];
+  return !t ? '' : admin() ? html`<button class="prueba" data-a="${a}">${t} · <u>${accion}</u></button>` : html`<p class="prueba">${t}</p>`;
+}
+const pintaBanda = () => { const b = $('#banda'); if (b && S.yo) b.innerHTML = vBanda(); };
 function pinta(recarga) {
-  if (!S.token) { $('#app').innerHTML = vLogin(); return; }
+  if (!S.token) { $('#app').innerHTML = location.hash === '#crear' ? vCrear() : vLogin(); return; }
   if (!S.yo) { $('#app').innerHTML = html`<div class="espera"><img src="logo.png" alt="Autix" width="160" height="32"><p>Abriendo tu negocio…</p></div>`; return; }
   const v = vista(), activa = LISTAS.includes(v) ? 'mas' : v;
   $('#app').innerHTML = html`
-    ${S.yo.ambiente === 'desarrollo' && html`<p class="prueba">Modo prueba: los documentos no tienen validez</p>`}
-    ${S.yo.suscripcion === 'vencida' && html`<p class="prueba">Tu suscripción está vencida: puedes ver todo, pero no emitir. <a href="${WEB}/#comprar">Renovar</a></p>`}
+    <div id="banda">${vBanda()}</div>
     <div class="marco">
       <nav aria-label="Principal"><img src="logo.png" alt="Autix" width="120" height="24">
         ${TABS.map(([k, t]) => html`<a href="#${k}" class="${k === 'emitir' ? 'tab-emitir' : ''}" ${activa === k ? new Html('aria-current="page"') : ''}><span>${ico(k)}</span>${t}</a>`)}
@@ -173,9 +185,31 @@ const vLogin = () => html`<main class="login">
     <p class="falla" role="alert"></p>
     <button class="btn">Entrar</button>
   </form>
-  ${instalador && html`<button class="btn claro" data-a="instalar">Instalar la app</button>`}
+  <a class="btn claro" href="#crear">Crear cuenta gratis</a>
+  ${instalador && html`<button class="enlace" data-a="instalar">Instalar la app</button>`}
   <a class="enlace" href="${AYUDA}" target="_blank" rel="noopener">¿No puedes entrar? Escríbenos por WhatsApp</a>
 </main>`;
+
+const vCrear = () => html`<main class="login">
+  <img src="logo.png" alt="Autix" width="180" height="36">
+  <h1>Crea tu cuenta gratis.</h1>
+  <form data-f="crear" class="papel">
+    <label>Nombre del negocio<input name="negocio" autocomplete="organization" maxlength="80" required></label>
+    <label>Correo<input name="email" type="email" autocomplete="username" maxlength="120" required></label>
+    <label>Crea una clave de 10 caracteres o más<input name="clave" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label>
+    <label class="marca"><input type="checkbox" data-ver>Mostrar clave</label>
+    <p class="falla" role="alert"></p>
+    <button class="btn">Crear cuenta gratis</button>
+    <p class="nota">5 boletas o facturas gratis cada mes. No pedimos tarjeta.</p>
+  </form>
+  <a class="enlace" href="#entrar">Ya tengo cuenta</a>
+</main>`;
+// Cuenta nueva: puede emitir algo ya, sin esperar los trámites de OpenFactura.
+const vBienvenida = () => html`<h1>Haz tu primera boleta ahora</h1>
+  <p>Sale a nombre de una empresa de ejemplo y no tiene validez. Así ves cómo funciona antes de conectar la tuya.</p>
+  <button class="btn" data-a="probar">Probar ahora</button>
+  <div class="llamado"><p><b>¿Listo para emitir de verdad?</b> Conecta la cuenta de OpenFactura de tu empresa.</p><button class="btn claro" data-a="conectar">Conectar mi empresa</button></div>
+  <a class="enlace" href="${AYUDA}?text=${encodeURIComponent('Hola, necesito ayuda para abrir mi cuenta de OpenFactura')}" target="_blank" rel="noopener">No tengo OpenFactura: ayúdenme</a>`;
 
 const V = {
   inicio() {
@@ -185,7 +219,7 @@ const V = {
         <div class="papel ticket"><p>Quedó en caja</p><strong class="grande ${r && r.quedo < 0 ? 'neg' : ''}">${n('quedo')}</strong>
           <dl><div><dt>Entró</dt><dd>${n('entro')}</dd></div><div><dt>Salió</dt><dd>${n('salio')}</dd></div><div><dt>Facturado</dt><dd>${n('facturado')}</dd></div><div><dt>IVA de tus ventas</dt><dd>${n('iva_debito')}</dd></div><div><dt>IVA de tus compras</dt><dd>${n('iva_credito')}</dd></div><div><dt>${r && r.iva_debito < r.iva_credito ? 'IVA a tu favor' : 'IVA por pagar'}, estimado</dt><dd>${r ? pesos(Math.abs(r.iva_debito - r.iva_credito)) : '…'}</dd></div></dl></div>
       </section>
-      ${!S.yo.conectado && html`<div class="llamado"><p><b>Falta un paso para emitir.</b> Conecta tu cuenta de OpenFactura.</p>${admin() ? html`<button class="btn" data-a="conectar">Conectar</button>` : html`<p>Pídeselo a un administrador.</p>`}</div>`}
+      ${!S.yo.conectado && html`<div class="llamado"><p><b>Falta un paso para emitir.</b> Conecta tu cuenta de OpenFactura.</p>${admin() ? html`<button class="btn" data-a="conectar">Conectar</button><button class="btn claro" data-a="probar">Probar con una empresa de ejemplo</button>` : html`<p>Pídeselo a un administrador.</p>`}</div>`}
       ${r && r.por_cobrar > 0 && html`<button class="fila sola" data-a="cobrar"><span><b>Te deben ${pesos(r.por_cobrar)}</b><small>${r.vencido > 0 ? pesos(r.vencido) + ' ya venció' : 'Nada vencido'}</small></span>${ico('der')}</button>`}
       <h2>Últimos documentos</h2>
       ${!S.ultimos ? cargando : S.ultimos.length ? html`<div class="filas">${S.ultimos.map(filaDoc)}</div>` : nada('Aún no emites ningún documento.', html`<a class="btn" href="#emitir">Emitir el primero</a>`)}`);
@@ -201,7 +235,7 @@ const V = {
   },
   emitir() {
     if (S.envio || S.hecho) return enVista('emitir', vEnvio());
-    if (!S.yo.conectado) return enVista('emitir', html`<h1>Emitir</h1>${nada('Para emitir, primero conecta la cuenta de OpenFactura del negocio.', admin() ? html`<button class="btn" data-a="conectar">Conectar</button>` : html`<p>Pídeselo a un administrador.</p>`)}`);
+    if (!S.yo.conectado) return enVista('emitir', admin() ? vBienvenida() : html`<h1>Emitir</h1>${nada('Para emitir, un administrador debe conectar la cuenta de OpenFactura del negocio.')}`);
     if (!S.borrador.detallado) return vRapido();
     const b = S.borrador, fac = b.tipo === 'factura', t = totales(b.tipo, b.lineas), c = b.cliente;
     enVista('emitir', html`<button class="enlace volver" data-a="teclado">${ico('izq')}${b.lineas.length ? 'Vaciar y volver al teclado' : 'Volver al teclado'}</button><h1>Nueva ${b.tipo}</h1><div class="dos"><div>
@@ -229,8 +263,9 @@ const V = {
     enVista('mas', html`<h1>${y.negocio}</h1><p class="nota">${y.conectado ? html`${y.razon_social} · ${rutTxt(y.rut)}` : 'Sin cuenta de OpenFactura conectada'}</p>
       <div class="filas"><a class="fila" href="#clientes"><span><b>Clientes</b><small>Sus datos para facturar</small></span>${ico('der')}</a><a class="fila" href="#productos"><span><b>Productos y servicios</b><small>Tus precios guardados</small></span>${ico('der')}</a></div>
       ${admin() && html`<div class="filas"><a class="fila" href="#equipo"><span><b>Equipo</b><small>Quién puede entrar y vender</small></span>${ico('der')}</a>${f('negocio', 'Nombre del negocio', y.negocio)}</div>`}
+      ${admin() && html`<div class="filas">${y.plan === 'gratis' ? f('pro', y.suscripcion === 'vencida' ? 'Renovar Pro' : 'Pasar a Pro', y.ambiente === 'produccion' ? `Plan gratis: usaste ${y.usados} de ${y.gratis} este mes` : `Plan gratis: ${y.gratis} documentos al mes`) : html`<div class="fila"><span><b>Plan Pro</b><small>${y.suscripcion ? 'Documentos sin límite. El cobro se administra en Mercado Pago' : 'Documentos sin límite'}</small></span></div>`}</div>`}
       <div class="filas">${admin() && f('conectar', 'Cuenta de OpenFactura', !y.conectado ? 'Conéctala para emitir' : y.ambiente === 'produccion' ? 'Conectada, documentos válidos' : 'Conectada en modo prueba')}${f('clave', 'Cambiar mi clave', y.email)}</div>
-      <div class="filas"><a class="fila" href="${AYUDA}" target="_blank" rel="noopener"><span><b>Ayuda</b><small>Escríbenos por WhatsApp</small></span>${ico('der')}</a>${instalador && f('instalar', 'Instalar la app', 'En este equipo')}${f('salir', 'Cerrar sesión', 'En este equipo')}</div>`);
+      <div class="filas"><a class="fila" href="${AYUDA}" target="_blank" rel="noopener"><span><b>Ayuda</b><small>Escríbenos por WhatsApp</small></span>${ico('der')}</a>${!instalada && f('instalar', 'Instalar la app', 'En este equipo')}${f('salir', 'Cerrar sesión', 'En este equipo')}</div>`);
   },
   clientes() { vLista('clientes', 'Clientes', 'Nuevo cliente', 'Aún no guardas clientes.'); },
   productos() { vLista('productos', 'Productos y servicios', 'Nuevo producto', 'Guarda lo que más vendes para emitir más rápido.'); },
@@ -298,7 +333,7 @@ function vEnvio() {
   return html`<div class="resultado"><div class="ranura"></div><div class="papel ticket sale"><p>${TIPO[d.tipo_dte]}</p><strong class="grande">${d.folio ? 'N° ' + d.folio : 'En cola'}</strong>
       <dl><div><dt>Cliente</dt><dd>${d.cliente || 'Consumidor final'}</dd></div><div><dt>Fecha</dt><dd>${dia(d.fecha)}</dd></div>${d.condicion === 'credito' && html`<div><dt>Vence</dt><dd>${dia(d.vence)}</dd></div>`}<div class="total"><dt>Total</dt><dd>${pesos(d.total)}</dd></div></dl></div>
     ${cola ? html`<p>OpenFactura no respondió. Queda guardada y se emite sola en unos minutos. No la vuelvas a hacer.</p>` : html`<div id="pdf-${d.id}">${vPdf(d)}</div>`}
-    <button class="btn ${cola ? '' : 'claro'}" data-a="otra">Emitir otra</button></div>`;
+    <button class="btn ${cola ? '' : 'claro'}" data-a="otra">Emitir otra</button>${!instalada && html`<button class="enlace centro" data-a="instalar">Dejar la app en mi pantalla de inicio</button>`}</div>`;
 }
 function vPdf(d) {
   const p = S.pdf.get(d.id);
@@ -361,9 +396,11 @@ async function envia() {
   S.envio = null; guarda(mio('envio'), null);
   if (d && !['error', 'revisar', 'rechazado'].includes(d.estado)) {
     const b = S.borrador; if (!b.detallado) guarda(mio('rapido'), { tipo: b.tipo, detalle: b.detalle.trim(), iva: b.iva });
+    if (!r.repetido) S.yo.usados++; pintaBanda();
     S.hecho = d; S.borrador = vacio(); guardaBorrador(); S.docs = S.ultimos = null; V.emitir(); C.emitir();   // el cliente recién facturado queda a mano
     if (d.folio) bajaPdf(d);
-  } else { V.emitir(); avisa(r.mensaje || motivo(d), true); }
+  } else if (r.error === 'limite_plan' && admin() && S.yo.ambiente === 'produccion') { S.yo.usados = S.yo.limite; pintaBanda(); V.emitir(); A.pro(); }   // el borrador queda listo para emitir
+  else { V.emitir(); avisa(r.mensaje || motivo(d), true); }
 }
 const motivo = d => { const x = d.error || {}; return Array.isArray(x.details) && x.details.length ? x.details.map(y => y.field + ': ' + y.issue).join('; ') : x.message || ESTADO[d.estado][1]; };
 
@@ -531,7 +568,7 @@ const A = {
     abre('Cuenta de OpenFactura', html`<form data-f="conectar"><p>Autix Nota emite con la cuenta de OpenFactura del negocio. La API key se guarda cifrada.</p>
       <details><summary>¿Dónde encuentro la API key?</summary><ol><li>Entra a OpenFactura con la cuenta del titular.</li><li>Abre <b>Configuración</b> y baja hasta <b>API</b>.</li><li>Toca <b>Generar API key</b> y cópiala.</li></ol><p class="nota">Esa clave es para el ambiente <b>Real</b>. La empresa debe haber terminado su certificación ante el SII con OpenFactura.</p></details>
       <label>API key<input name="apikey" required autocomplete="off" spellcheck="false"></label>
-      <label>Ambiente<select name="ambiente"><option value="desarrollo">Prueba, sin validez</option><option value="produccion">Real, documentos válidos ante el SII</option></select></label>${pie('Conectar')}</form>`);
+      <label>Ambiente<select name="ambiente"><option value="produccion">Real, documentos válidos ante el SII</option><option value="desarrollo">Prueba, sin validez</option></select></label>${pie('Conectar')}</form>`);
   },
   negocio() { abre('Nombre del negocio', html`<form data-f="negocio"><label>Nombre<input name="nombre" required maxlength="80" value="${S.yo.negocio}"></label><p class="nota">Es el que ves en la app. En los documentos sale la razón social registrada en el SII.</p>${pie('Guardar')}</form>`); },
   persona(x) {
@@ -546,7 +583,20 @@ const A = {
   clave() {
     abre('Cambiar mi clave', html`<form data-f="clave"><input type="email" autocomplete="username" value="${S.yo.email}" hidden><label>Clave actual<input name="actual" type="password" autocomplete="current-password" required></label><label>Clave nueva<input name="nueva" type="password" autocomplete="new-password" minlength="10" maxlength="72" required></label><p class="nota">Mínimo 10 caracteres. Se cierra la sesión en tus otros equipos.</p>${pie('Cambiar clave')}</form>`);
   },
-  async instalar() { const i = instalador; instalador = null; await i.prompt(); pinta(); },
+  async instalar() {
+    if (instalador) { const i = instalador; instalador = null; await i.prompt(); return pinta(); }
+    abre('Instalar la app', html`<h3>En iPhone</h3><p>Ábrela en Safari, toca <b>Compartir</b> y elige <b>Agregar a inicio</b>.</p><h3>En Android</h3><p>Ábrela en Chrome, toca los tres puntos y elige <b>Instalar aplicación</b> o <b>Agregar a la pantalla principal</b>.</p>`);
+  },
+  probar: (x, b) => ocupa(b, async () => { const r = await api('probar'); if (!r.ok) return avisa(r.mensaje, true); await conectada(); if (vista() !== 'emitir') location.hash = 'emitir'; }),
+  pro() {
+    const y = S.yo, lleno = y.ambiente === 'produccion' && y.usados >= y.limite;
+    abre(lleno ? `Usaste tus ${y.gratis} gratis de este mes` : 'Pasa a Pro', y.precio > 0 ? html`<form data-f="pro">
+      ${lleno && html`<p>Lo que ibas a emitir quedó guardado. Con Pro lo emites ahora; con el plan gratis, el próximo mes.</p>`}
+      <div class="papel ticket"><p>Plan Pro</p><strong class="grande">${pesos(y.precio)}</strong><dl><div><dt>Se cobra</dt><dd>cada mes</dd></div><div><dt>Boletas y facturas</dt><dd>sin límite</dd></div><div><dt>Cancelas</dt><dd>cuando quieras</dd></div></dl></div>
+      <label>Correo de tu cuenta de Mercado Pago<input name="email" type="email" required maxlength="120" autocomplete="email" value="${y.email}"></label>
+      ${pie('Pagar con Mercado Pago')}<p class="nota">Se cancela en Mercado Pago. Usas Pro hasta el fin del mes pagado y después vuelves al plan gratis, con todos tus datos.</p></form>`
+      : html`<p>Escríbenos y activamos el plan Pro en tu cuenta.</p><a class="btn" href="${AYUDA}?text=${encodeURIComponent('Hola, quiero el plan Pro de Autix Nota')}" target="_blank" rel="noopener">Escribir por WhatsApp</a>`);
+  },
   salir: (x, b) => ocupa(b, async () => { guarda(mio('borrador'), null); await api('logout'); salir(); })
 };
 
@@ -556,6 +606,17 @@ const F = {
     const r = await api('login', { email: d.email, clave: d.clave });
     if (!r.ok) return r.mensaje;
     S.token = r.token; guarda('token', r.token); pinta(); await entra();
+  },
+  async crear(d) {
+    const r = await api('registrar', { negocio: d.negocio, email: d.email, clave: d.clave });
+    if (!r.ok) return r.mensaje;
+    history.replaceState(null, '', '#emitir');
+    S.token = r.token; guarda('token', r.token); pinta(); await entra();
+  },
+  async pro(d) {
+    const r = await compra('comprar', { token: S.token, email: d.email });
+    if (r.ok && /^https:\/\/www\.mercadopago\.[a-z.]+\//.test(r.url)) { location.assign(r.url); return; }
+    return r.mensaje || 'No pudimos abrir el pago. Intenta de nuevo.';
   },
   async linea(d, f) {
     const l = { nombre: d.nombre.trim(), precio: leePrecio(d.precio), cantidad: leeCantidad(d.cantidad), ...deIva(d.iva) };
@@ -604,8 +665,7 @@ const F = {
   async conectar(d) {
     const r = await api('conectar', { apikey: d.apikey.trim(), ambiente: d.ambiente });
     if (!r.ok) return r.mensaje;
-    const y = await pide('yo'); if (y) S.yo = y;
-    S.docs = S.ultimos = S.resumen = null; cierra(); avisa('Conectada: ' + r.data.razon_social); pinta();
+    await conectada(); avisa('Conectada: ' + r.data.razon_social);
   },
   async buscarDoc(d) { S.q = d.q.trim(); S.docs = null; V.documentos(); await cargaDocs(); },
   async negocio(d) {
@@ -671,6 +731,29 @@ document.addEventListener('change', async e => {
 window.addEventListener('hashchange', () => { cierra(); if (vista() !== 'emitir') S.hecho = null; pinta(); window.scrollTo(0, 0); });
 window.addEventListener('online', () => { if (S.token && !S.yo) entra(); else if (S.envio && S.envio.incierto) envia(); });
 
+async function conectada() { const y = await pide('yo'); if (y) S.yo = y; S.docs = S.ultimos = S.resumen = null; cierra(); pinta(); }
+// Al volver a la app puede haber cambiado el mes o el plan.
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !S.yo || S.yo.limite == null) return;
+  const s = S, r = await api('yo'); if (S === s && r.ok) { S.yo = r.data; pintaBanda(); }
+});
+// Vuelta desde Mercado Pago. Volver no prueba el pago: lo confirma la base consultándole a Mercado Pago.
+async function confirmaPago(id) {
+  const ayuda = html`<a class="btn claro" href="${AYUDA}?text=${encodeURIComponent('Hola, pagué Autix Nota Pro y necesito ayuda')}" target="_blank" rel="noopener">Escribir por WhatsApp</a>`;
+  abre('Confirmando tu pago…', html`<p>Mercado Pago tarda unos segundos en avisarnos.</p>`);
+  for (let i = 0; i < 12; i++) {
+    const r = await compra('estado', { id });
+    if (r.estado === 'pagada') {
+      if (S.yo) { const y = await pide('yo'); if (y) S.yo = y; pintaBanda(); }
+      return abre('Ya tienes Pro', html`<p>Emite todas las boletas y facturas que necesites.</p><button class="btn" data-a="cerrar">${S.token ? 'Seguir' : 'Entrar a mi cuenta'}</button>`);
+    }
+    if (r.estado === 'cancelada') return abre('El pago no se completó', html`<p>No se hizo ningún cobro. Puedes intentarlo de nuevo desde Más.</p><button class="btn" data-a="cerrar">Entendido</button>`);
+    if (r.estado === 'duplicada') return abre('Pagaste dos veces', html`<p>Tu negocio ya tenía Pro. Escríbenos y anulamos una de las dos suscripciones.</p>${ayuda}`);
+    if (!r.ok && r.error !== 'red') return abre('No encontramos ese pago', html`<p>Si te cobraron, escríbenos y lo revisamos.</p>${ayuda}`);
+    await new Promise(s => setTimeout(s, 2000 + i * 700));
+  }
+  abre('Aún no vemos tu pago', html`<p>Si ya pagaste, Pro se activa solo en unos minutos. No pagues de nuevo.</p>${ayuda}`);
+}
 async function entra() {
   const s = S, r = await api('yo');
   if (S !== s) return;
@@ -684,4 +767,8 @@ async function entra() {
   if (S.envio) envia();
 }
 A.abrir = () => { pinta(); entra(); };
-limpia(); pinta(); if (S.token) entra();
+document.addEventListener('change', e => { if ('ver' in e.target.dataset) e.target.form.elements.clave.type = e.target.checked ? 'text' : 'password'; });
+limpia(); pinta();
+const pago = new URLSearchParams(location.search).get('pago');
+if (pago) history.replaceState(null, '', location.pathname + location.hash);
+(S.token ? entra() : Promise.resolve()).then(() => pago && confirmaPago(pago));

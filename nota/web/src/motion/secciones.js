@@ -40,6 +40,10 @@ export function montarTicket({ mobile }) {
   gsap.from('.tira-termica', { yPercent: mobile ? -35 : -62, ease: 'none', scrollTrigger: { trigger: '.ranura', start: mobile ? 'top 90%' : 'top 70%', end: mobile ? 'center 60%' : 'bottom bottom', scrub: .5 } });
 }
 
+export function montarPasos() {
+  gsap.from('.talon', { yPercent: -60, rotation: i => i % 2 ? 4 : -4, autoAlpha: 0, stagger: .16, duration: .7, ease: 'back.out(1.4)', scrollTrigger: { trigger: '.talonario', start: 'top 80%' } });
+}
+
 export function montarPrecios() {
   $$('.hoja').forEach((h, i) => gsap.timeline({ delay: i * .14, scrollTrigger: { trigger: '.hojas', start: 'top 78%' } })
     .from(h, { y: -260, autoAlpha: 0, duration: .5, ease: 'power2.in' }).fromTo(h, { rotation: i ? -5 : 5 }, { rotation: 0, duration: 1.3, ease: 'elastic.out(1, .38)' }));
