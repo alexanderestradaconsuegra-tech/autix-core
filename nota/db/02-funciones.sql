@@ -96,7 +96,7 @@ CREATE OR REPLACE FUNCTION nota.doc_json(d nota.documentos) RETURNS json LANGUAG
   SELECT json_build_object('id', d.id, 'tipo_dte', d.tipo_dte, 'folio', d.folio, 'estado', d.estado, 'fecha', d.fecha,
     'vence', d.vence, 'condicion', d.condicion, 'rut', d.receptor_rut, 'cliente', d.receptor_nombre,
     'neto', d.neto, 'exento', d.exento, 'iva', d.iva, 'total', d.total, 'pagado', d.pagado_at IS NOT NULL,
-    'anulado', d.anulado_por IS NOT NULL, 'telefono', (SELECT c.telefono FROM nota.clientes c WHERE c.id = d.cliente_id), 'referencia_id', d.referencia_id, 'ambiente', d.ambiente, 'error', d.error) $$;
+    'anulado', d.anulado_por IS NOT NULL, 'telefono', (SELECT c.telefono FROM nota.clientes c WHERE c.id = d.cliente_id), 'repetible', d.lineas IS NOT NULL, 'referencia_id', d.referencia_id, 'ambiente', d.ambiente, 'error', d.error) $$;
 
 CREATE OR REPLACE FUNCTION nota.emisor_json(n nota.negocios, p_boleta boolean) RETURNS json LANGUAGE sql STABLE AS $$
   SELECT CASE WHEN p_boleta THEN
@@ -120,7 +120,7 @@ END $$;
 CREATE OR REPLACE FUNCTION nota.emitir(n nota.negocios, p_usuario uuid, p jsonb, p_maestra text) RETURNS json LANGUAGE plpgsql AS $$
 DECLARE
   bol boolean; c nota.clientes; i nota.items; it jsonb; k int := 0; cant numeric; pre numeric; prc numeric; monto bigint;
-  con_iva boolean; af boolean; nom text; des text; det json[] := '{}'; s_af bigint := 0; s_ex bigint := 0;
+  con_iva boolean; af boolean; nom text; des text; det json[] := '{}'; lin jsonb := '[]'; s_af bigint := 0; s_ex bigint := 0;
   v_neto bigint; v_iva bigint; v_total bigint; tipo int; cond text; f_vence date; idoc json; rec json; tot json;
   d nota.documentos; v_clave text := nota.txt(p, 'clave', 80);
 BEGIN
@@ -173,6 +173,7 @@ BEGIN
                 ELSE CASE WHEN con_iva THEN round(pre / 1.19, 6) ELSE round(pre, 6) END END;
     monto := round(cant * prc);
     IF monto < 1 THEN PERFORM nota.falla('items', format('El monto de la línea %s es cero.', k)); END IF;
+    lin := lin || jsonb_build_object('nombre', nom, 'precio', pre, 'cantidad', cant, 'incluye_iva', con_iva, 'afecto', af);
     IF af THEN s_af := s_af + monto; ELSE s_ex := s_ex + monto; END IF;
     det := det || json_strip_nulls(json_build_object('NroLinDet', k, 'IndExe', CASE WHEN NOT af THEN 1 END, 'NmbItem', nom,
       'DscItem', des, 'QtyItem', trim_scale(cant), 'PrcItem', trim_scale(prc), 'MontoItem', monto));
@@ -194,9 +195,9 @@ BEGIN
     'TasaIVA', CASE WHEN s_af > 0 AND NOT bol THEN '19' END, 'IVA', CASE WHEN s_af > 0 THEN v_iva END, 'MntTotal', v_total));
 
   INSERT INTO nota.documentos (org_id, clave, tipo_dte, ambiente, cliente_id, receptor_rut, receptor_nombre, fecha, vence, condicion,
-    neto, exento, iva, total, creado_por, dte)
+    neto, exento, iva, total, creado_por, lineas, dte)
   VALUES (n.org_id, v_clave, tipo, n.ambiente, c.id, coalesce(c.rut, '66666666-6'), c.razon_social, nota.hoy(), f_vence, cond,
-    v_neto, s_ex, v_iva, v_total, p_usuario,
+    v_neto, s_ex, v_iva, v_total, p_usuario, lin,
     json_build_object('Encabezado', json_build_object('IdDoc', idoc, 'Emisor', nota.emisor_json(n, bol), 'Receptor', rec, 'Totales', tot),
       'Detalle', array_to_json(det)))
   RETURNING * INTO d;
@@ -335,6 +336,18 @@ BEGIN
       AND (nota.txt(p, 'q') IS NULL OR folio::text = nota.txt(p, 'q') OR strpos(lower(coalesce(receptor_nombre, '') || ' ' || receptor_rut), lower(nota.txt(p, 'q'))) > 0)
       AND (coalesce((p->>'por_cobrar')::boolean, false) = false OR (tipo_dte <> 61 AND pagado_at IS NULL AND anulado_por IS NULL AND estado IN ('emitido','aceptado','aceptado_reparo')))
       ORDER BY creado_at DESC LIMIT lim OFFSET greatest(coalesce((p->>'desde')::int, 0), 0)) x;
+  WHEN 'recientes' THEN   -- últimos clientes facturados, con la factura que se puede repetir
+    SELECT coalesce(json_agg(x), '[]') INTO r FROM (SELECT c1.id, c1.rut, c1.razon_social, c1.giro, c1.direccion, c1.comuna, c1.email, c1.telefono,
+        CASE WHEN f.lineas IS NOT NULL THEN json_build_object('id', f.id, 'total', f.total, 'detalle', f.lineas->0->>'nombre') END AS ultima
+      FROM (SELECT DISTINCT ON (cliente_id) * FROM nota.documentos WHERE org_id = n.org_id AND ambiente = n.ambiente AND tipo_dte IN (33,34)
+        AND anulado_por IS NULL AND estado IN ('emitido','aceptado','aceptado_reparo') ORDER BY cliente_id, creado_at DESC) f
+      JOIN nota.clientes c1 ON c1.id = f.cliente_id AND c1.activo ORDER BY f.creado_at DESC LIMIT 8) x;
+  WHEN 'repetir' THEN   -- devuelve un borrador: no emite nada
+    SELECT * INTO d FROM nota.documentos WHERE org_id = n.org_id AND id = (p->>'id')::uuid AND lineas IS NOT NULL;
+    IF NOT FOUND THEN PERFORM nota.falla('documento', 'Ese documento no se puede repetir.'); END IF;
+    SELECT json_build_object('tipo', CASE WHEN d.tipo_dte IN (39,41) THEN 'boleta' ELSE 'factura' END, 'condicion', d.condicion, 'lineas', d.lineas,
+      'cliente', (SELECT row_to_json(x) FROM (SELECT id, rut, razon_social, giro, direccion, comuna, email, telefono FROM nota.clientes
+        WHERE org_id = n.org_id AND id = d.cliente_id AND activo) x)) INTO r;
   WHEN 'pdf' THEN
     SELECT * INTO d FROM nota.documentos WHERE org_id = n.org_id AND id = (p->>'id')::uuid AND ambiente = n.ambiente AND token_dte IS NOT NULL;
     IF NOT FOUND THEN PERFORM nota.falla('documento', 'Ese documento todavía no tiene PDF.'); END IF;

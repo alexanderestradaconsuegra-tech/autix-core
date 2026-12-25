@@ -97,6 +97,16 @@ if LOCAL:
     api('conectar', t, lambda r: (200, ORG), apikey=KEY, ambiente='produccion')
     x = api('resumen', t)['data']; ver('la prueba no ensucia la caja real', (x['entro'], x['salio'], x['facturado']) == (0, 16900, 0) and len(api('movimientos', t)['data']) == 2 and api('documentos', t)['data'] == [], x)
 
+    print('--- Recientes y repetir')
+    t = negocio()[1]; idc = api('cliente_guardar', t, rut='76430498-5', razon_social='Roble', giro='Ferretería', direccion='Uno 1', comuna='Maipú')['data']['id']
+    ver('sin facturas no hay recientes', api('recientes', t)['data'] == [])
+    a = emitir(t, tipo='factura', cliente_id=idc, condicion='credito', items=[{'nombre': 'Visita', 'precio': 9999, 'cantidad': 3}, {'nombre': 'Flete', 'precio': 1000, 'incluye_iva': False}])['documento']
+    x = api('recientes', t)['data']; ver('cliente reciente', len(x) == 1 and x[0]['id'] == idc and x[0]['ultima'] == {'id': a['id'], 'total': a['total'], 'detalle': 'Visita'}, x)
+    x = api('repetir', t, id=a['id'])['data']; ver('borrador completo', (x['tipo'], x['condicion'], x['cliente']['id'], len(x['lineas'])) == ('factura', 'credito', idc, 2), x)
+    b = emitir(t, tipo=x['tipo'], cliente_id=idc, condicion=x['condicion'], items=x['lineas'])['documento']
+    ver('repetida da el mismo total', b['total'] == a['total'] and b['folio'] != a['folio'], b)
+    ver('otro negocio no la repite', api('repetir', negocio()[1], id=a['id'])['error'] == 'documento')
+
     print('--- RUT')
     for x, e in [('76.430.498-5', '76430498-5'), ('66666666-6', '66666666-6'), ('76430498-4', ''), ('abc', '')]:
         ver(f'rut {x}', sql("select coalesce(nota.rut(:'r'),'')", r=x) == e)

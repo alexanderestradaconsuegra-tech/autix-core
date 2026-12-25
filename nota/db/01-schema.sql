@@ -133,3 +133,4 @@ CREATE INDEX IF NOT EXISTS movimientos_org_fecha ON nota.movimientos (org_id, fe
 
 -- Actualizaciones de bases ya instaladas
 ALTER TABLE nota.movimientos ADD COLUMN IF NOT EXISTS iva bigint NOT NULL DEFAULT 0 CHECK (iva >= 0 AND iva < monto);  -- IVA de una factura de compra
+ALTER TABLE nota.documentos ADD COLUMN IF NOT EXISTS lineas jsonb;  -- lo que se escribió al emitir, para repetir el documento sin perder decimales

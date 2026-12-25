@@ -133,6 +133,25 @@ dt { flex: none; } dd { text-align: right; min-width: 0; overflow-wrap: anywhere
 }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 2s !important; transition: none !important; } .hueso { animation: none; } }
 
+/* Emisión rápida: monto, teclado y un botón, sin desplazarse */
+.oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.v-emitir:has(.rapido) { padding-top: .875rem; padding-bottom: calc(var(--barra) + var(--abajo) + .5rem); max-width: 28rem; }
+.rapido { --aviso: 0rem; display: flex; flex-direction: column; gap: .75rem; min-height: calc(100dvh - var(--barra) - var(--abajo) - 1.375rem - var(--aviso)); }
+.prueba + .marco .rapido { --aviso: 2.0625rem; }
+#quien { display: grid; gap: .5rem; min-width: 0; } #quien:empty { display: none; }
+#quien .fila { min-height: 3.5rem; padding-block: .5rem; } #quien .filtros button { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; background: var(--hielo); flex: none; }
+.repite { background: var(--hielo) !important; border-color: var(--hielo) !important; }
+.monto { text-align: center; } .monto p { color: var(--gris); font-size: .9375rem; }
+.monto label { display: flex; align-items: center; justify-content: center; gap: .125rem; font-size: 3.25rem; font-weight: 700; letter-spacing: -.045em; line-height: 1; }
+.monto input { height: 4rem; width: auto; field-sizing: content; min-width: 1ch; max-width: 88%; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; caret-color: var(--foco); border-radius: .25rem; }
+.monto label:has(.largo) { font-size: 2.375rem; } .monto label:has(input:placeholder-shown) { color: var(--gris); } .monto input:focus-visible { outline: none; }
+@supports not (field-sizing: content) { .monto label { position: relative; } .monto input { width: 88%; text-align: center; } }
+.que { display: grid; grid-template-columns: 1fr auto; gap: .5rem; } .que input, .que select { height: 3rem; font-size: 1rem; } .que select { width: auto; padding: 0 .625rem; }
+.teclado { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: minmax(2.75rem, 1fr); gap: .5rem; max-height: 20rem; min-height: 12.5rem; }
+.teclado button { display: grid; place-items: center; border-radius: 1rem; background: var(--blanco); border: 1px solid var(--linea); font-size: 1.5rem; font-weight: 600; user-select: none; -webkit-user-select: none; }
+.teclado button:active { background: var(--hielo); }
+.centro { align-self: center; justify-self: center; margin: -.375rem 0; }
+
 /* Hoja inferior */
 dialog { border: 0; padding: 0; color: inherit; background: var(--papel); width: 100%; max-width: 32rem; max-height: 92dvh; margin: auto auto 0; border-radius: 1.75rem 1.75rem 0 0; overflow-y: auto; overscroll-behavior: contain; }
 dialog::backdrop { background: rgb(12 30 39 / .6); }
@@ -164,6 +183,7 @@ dialog::backdrop { background: rgb(12 30 39 / .6); }
   .portada { margin: -.5rem 0 0; border-radius: var(--radio); padding: 1.5rem; }
   .v-emitir { max-width: 62rem; } .dos { grid-template-columns: 1fr 20rem; gap: 2.5rem; } .cierre { position: sticky; top: 2.5rem; }
   .filtros { margin: 0; padding: .25rem 0; }
+  .v-emitir:has(.rapido) { padding: 2.5rem 1rem; } .rapido { min-height: 0; } .teclado { flex: none; height: 18rem; }
   dialog { margin: auto; border-radius: 1.75rem; }
 }
 .v-emitir:has(.sale) .btn.claro { background: var(--blanco); }

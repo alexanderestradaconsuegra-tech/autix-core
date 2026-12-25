@@ -58,6 +58,8 @@ En EasyPanel: servicio App, origen este repositorio, ruta de construcción `/not
 | `clientes` / `cliente_guardar` / `cliente_borrar` | `q` / `rut`, `razon_social`, `giro`, `direccion`, `comuna`, `email`, `telefono` / `id` |
 | `items` / `item_guardar` / `item_borrar` | `q` / `id?`, `nombre`, `precio`, `incluye_iva`, `afecto` / `id` |
 | `emitir` | `clave` (única por intento), `tipo` (`factura` o `boleta`), `cliente_id`, `condicion`, `vence`, `items: [{ item_id o nombre, precio, cantidad }]` |
+| `recientes` | —. Últimos 8 clientes facturados y su última factura repetible |
+| `repetir` | `id`. Devuelve el borrador de un documento; no emite |
 | `libro` | `mes`. Documentos válidos del mes, para el contador |
 | `documentos` | `q`, `estado`, `por_cobrar`, `limite`, `desde` |
 | `pdf` / `pagar` / `anular` | `id`. `anular` emite una nota de crédito por el total |

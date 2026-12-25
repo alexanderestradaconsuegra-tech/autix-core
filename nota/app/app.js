@@ -71,9 +71,12 @@ function totales(tipo, lineas) {
 // ---------- Estado ----------
 const guarda = (k, v) => { try { v == null ? localStorage.removeItem('nota.' + k) : localStorage.setItem('nota.' + k, JSON.stringify(v)); } catch { /* sin espacio o modo privado */ } };
 const lee = k => { try { return JSON.parse(localStorage.getItem('nota.' + k)); } catch { return null; } };
-const vacio = () => ({ tipo: 'boleta', cliente: null, condicion: 'contado', vence: sumaDias(hoy(), 30), lineas: [] });
 let S;
-const limpia = () => { S = { token: lee('token'), yo: null, mes: hoy().slice(0, 7), filtro: 'todos', q: '', borrador: vacio(), envio: null, hecho: null, pdf: new Map(), ficha: {} }; };
+// Modo rápido: monto + detalle. Con detallado, manda la lista de líneas. Se recuerda el último tipo, detalle e IVA usados.
+const vacio = () => ({ tipo: 'boleta', detalle: '', iva: 'con', ...(S && S.yo && lee(mio('rapido'))), monto: 0, detallado: false, cliente: null, condicion: 'contado', vence: sumaDias(hoy(), 30), lineas: [] });
+const ivaRapido = b => b.tipo === 'boleta' && b.iva === 'mas' ? 'con' : b.iva;   // una boleta siempre lleva el precio final
+const lineasDe = b => b.detallado ? b.lineas : b.monto > 0 ? [{ nombre: b.detalle.trim() || 'Venta', precio: b.monto, cantidad: 1, ...deIva(ivaRapido(b)) }] : [];
+const limpia = () => { S = { token: lee('token'), yo: null, mes: hoy().slice(0, 7), filtro: 'todos', q: '', borrador: vacio(), envio: null, hecho: null, recientes: [], pdf: new Map(), ficha: {} }; };
 const mio = k => k + '.' + S.yo.email;   // el borrador y el envío a medias son de cada usuario
 const guardaBorrador = () => guarda(mio('borrador'), S.borrador);
 const admin = () => S.yo.rol === 'admin';
@@ -119,8 +122,8 @@ hoja.addEventListener('click', e => { if (e.target === hoja) cierra(); });
 
 // ---------- Marco ----------
 const VISTAS = ['inicio', 'documentos', 'emitir', 'caja', 'mas', 'clientes', 'productos', 'equipo'];
-const TABS = [['inicio', 'Inicio'], ['documentos', 'Documentos'], ['emitir', 'Emitir'], ['caja', 'Caja'], ['mas', 'Más']];
-const vista = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'inicio'; };
+const TABS = [['inicio', 'Resumen'], ['documentos', 'Documentos'], ['emitir', 'Emitir'], ['caja', 'Caja'], ['mas', 'Más']];
+const vista = () => { const v = location.hash.slice(1); return VISTAS.includes(v) ? v : 'emitir'; };
 const ir = v => { if (vista() === v) pinta(true); else location.hash = v; };
 const LISTAS = ['clientes', 'productos', 'equipo'];
 
@@ -192,16 +195,15 @@ const V = {
   emitir() {
     if (S.envio || S.hecho) return enVista('emitir', vEnvio());
     if (!S.yo.conectado) return enVista('emitir', html`<h1>Emitir</h1>${nada('Para emitir, primero conecta la cuenta de OpenFactura del negocio.', admin() ? html`<button class="btn" data-a="conectar">Conectar</button>` : html`<p>Pídeselo a un administrador.</p>`)}`);
+    if (!S.borrador.detallado) return vRapido();
     const b = S.borrador, fac = b.tipo === 'factura', t = totales(b.tipo, b.lineas), c = b.cliente;
-    enVista('emitir', html`<h1>Nueva ${b.tipo}</h1><div class="dos"><div>
+    enVista('emitir', html`<button class="enlace volver" data-a="teclado">${ico('izq')}${b.lineas.length ? 'Vaciar y volver al teclado' : 'Volver al teclado'}</button><h1>Nueva ${b.tipo}</h1><div class="dos"><div>
       <div class="segmento" role="group" aria-label="Tipo de documento">${['boleta', 'factura'].map(x => html`<button data-a="tipo" data-k="${x}" aria-pressed="${String(b.tipo === x)}">${x === 'boleta' ? 'Boleta' : 'Factura'}</button>`)}</div>
       <button class="fila sola" data-a="elegirCliente"><span><small>Cliente</small><b>${c ? c.razon_social : fac ? 'Elegir cliente' : 'Consumidor final'}</b>${c && html`<small>${rutTxt(c.rut)}</small>`}</span>${ico('der')}</button>
       ${c && html`<button class="enlace" data-a="sinCliente">Quitar cliente</button>`}
       <h2>Qué vendiste</h2>
       ${b.lineas.length > 0 && html`<div class="filas">${b.lineas.map((l, i) => html`<button class="fila" data-a="linea" data-i="${i}"><span><b>${l.nombre}</b><small>${cantidadTxt(l.cantidad)} × $${precioTxt(l.precio)}${!l.afecto ? ' exento' : l.incluye_iva ? '' : ' + IVA'}</small></span><span class="der"><b>${pesos(t.montos[i])}</b></span></button>`)}</div>`}
       <button class="btn claro" data-a="agregar">${b.lineas.length ? 'Agregar otro' : 'Agregar producto o servicio'}</button>
-      ${fac && html`<h2>Cómo te pagan</h2><div class="segmento" role="group" aria-label="Condición de pago">${[['contado', 'Ya pagó'], ['credito', 'Paga después']].map(([k, x]) => html`<button data-a="condicion" data-k="${k}" aria-pressed="${String(b.condicion === k)}">${x}</button>`)}</div>
-        ${b.condicion === 'credito' && html`<label>Vence el<input type="date" id="vence" value="${b.vence}" min="${hoy()}"></label>`}`}
     </div><div class="cierre">
       <div class="papel ticket"><dl>${t.neto > 0 && html`<div><dt>Neto</dt><dd>${pesos(t.neto)}</dd></div>`}${t.exento > 0 && html`<div><dt>Exento</dt><dd>${pesos(t.exento)}</dd></div>`}<div><dt>IVA 19%</dt><dd>${pesos(t.iva)}</dd></div><div class="total"><dt>Total</dt><dd>${pesos(t.total)}</dd></div></dl></div>
       <button class="btn" data-a="emitir" ${t.total > 0 ? '' : new Html('disabled')}>Emitir ${b.tipo}${t.total > 0 && ' por ' + pesos(t.total)}</button>
@@ -231,6 +233,45 @@ const V = {
       ${!S.equipo ? cargando : html`<div class="filas">${S.equipo.map(x => html`<button class="fila" ${x.yo ? new Html('disabled') : ''} data-a="persona" data-id="${x.id}"><span><b>${x.email}</b><small>${x.rol === 'admin' ? 'Administrador' : 'Vendedor'}${x.yo && ' · tú'}</small></span>${!x.activo && html`<em class="m rojo">Sin acceso</em>`}</button>`)}</div>`}`);
   }
 };
+// ---------- Emisión rápida ----------
+const TECLAS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0'];
+function vRapido() {
+  const b = S.borrador;
+  enVista('emitir', html`<div class="rapido"><h1 class="oculto">Nueva ${b.tipo}</h1>
+    <div class="segmento" role="group" aria-label="Tipo de documento">${['boleta', 'factura'].map(x => html`<button data-a="tipo" data-k="${x}" aria-pressed="${String(b.tipo === x)}">${x === 'boleta' ? 'Boleta' : 'Factura'}</button>`)}</div>
+    <div id="quien">${vQuien()}</div>
+    <div class="monto"><label><span aria-hidden="true">$</span><input id="monto" inputmode="none" autocomplete="off" placeholder="0" aria-label="Monto"></label><p id="desglose"></p></div>
+    <div class="que"><input id="detalle" maxlength="80" autocomplete="off" enterkeyhint="done" aria-label="Detalle" placeholder="${b.tipo === 'boleta' ? 'Detalle: Venta' : 'Qué vendiste'}" value="${b.detalle}"><select id="iva" aria-label="IVA">${IVA.filter(([k]) => b.tipo === 'factura' || k !== 'mas').map(([k, t]) => html`<option value="${k}" ${k === ivaRapido(b) ? new Html('selected') : ''}>${{ con: 'IVA incluido', mas: '+ IVA', ex: 'Exento' }[k]}</option>`)}</select></div>
+    <div class="teclado" role="group" aria-label="Teclado">${TECLAS.map(k => html`<button data-a="tecla" data-k="${k}">${k}</button>`)}<button data-a="tecla" data-k="b" aria-label="Borrar">${ico('borrar')}</button></div>
+    <button class="btn" id="emite" data-a="emitir"></button>
+    <button class="enlace centro" data-a="detallar">Varios productos o cantidades</button></div>`);
+  if (!$('#monto')) return;
+  pintaMonto();
+  if (matchMedia('(pointer: fine)').matches) $('#monto').focus();
+}
+// Quién compra: solo hace falta en la factura.
+function vQuien() {
+  const b = S.borrador, c = b.cliente, r = c && S.recientes.find(x => x.id === c.id), u = b.tipo === 'factura' && !b.monto && r && r.ultima;
+  if (c) return html`<button class="fila sola" data-a="elegirCliente"><span><b>${c.razon_social}</b><small>${rutTxt(c.rut)}</small></span><em class="m">Cambiar</em></button>
+    ${b.tipo === 'boleta' && html`<button class="enlace" data-a="sinCliente">Quitar cliente</button>`}
+    ${u && html`<button class="fila sola repite" data-a="repetir" data-id="${u.id}" data-revisa="1"><span><b>Repetir la última</b><small>${u.detalle}</small></span><span class="der"><b>${pesos(u.total)}</b></span></button>`}`;
+  if (b.tipo === 'boleta') return '';
+  return S.recientes.length ? html`<div class="filtros">${S.recientes.map(x => html`<button data-a="elegir" data-k="clientes" data-id="${x.id}">${x.razon_social}</button>`)}<button data-a="elegirCliente">Otro cliente</button></div>`
+    : html`<button class="fila sola" data-a="elegirCliente"><span><b>Elegir cliente</b><small>Con el RUT completamos sus datos</small></span>${ico('der')}</button>`;
+}
+function pintaMonto() {   // no se repinta la vista: el detalle conserva el foco
+  const b = S.borrador, i = $('#monto'), t = totales(b.tipo, lineasDe(b));
+  i.value = b.monto ? miles(b.monto) : ''; i.classList.toggle('largo', i.value.length > 9);
+  $('#desglose').textContent = !b.monto ? 'Escribe el monto' : b.iva === 'ex' ? 'Exento de IVA' : `Neto ${pesos(t.neto)} · IVA ${pesos(t.iva)}`;
+  const e = $('#emite'); e.disabled = !b.monto; e.textContent = b.monto ? `Emitir ${b.tipo} por ${pesos(t.total)}` : 'Emitir ' + b.tipo;
+}
+function ponMonto(n) {
+  const b = S.borrador, cambia = !b.monto !== !n;
+  b.monto = n; guardaBorrador(); pintaMonto();
+  if (cambia) $('#quien').innerHTML = val(vQuien());
+}
+const MAX_MONTO = 9999999999;
+
 function vLista(k, titulo, nuevo, vacia) {
   enVista(k, html`<a class="enlace volver" href="#mas">${ico('izq')}Más</a><h1>${titulo}</h1>
     <button class="btn" data-a="editar" data-k="${k}">${nuevo}</button>
@@ -256,7 +297,7 @@ function vPdf(d) {
   const p = S.pdf.get(d.id);
   if (!p) return html`<button class="btn ${debe(d) ? 'claro' : ''}" data-a="pdf" data-id="${d.id}">Preparar PDF</button>`;
   if (p === 'baja') return html`<button class="btn" disabled aria-busy="true">Preparando PDF…</button>`;
-  return html`<div class="par">${p.comparte && html`<button class="btn" data-a="compartir" data-id="${d.id}">Compartir PDF</button>`}<a class="btn ${p.comparte ? 'claro' : ''}" href="${p.url}" download="${p.archivo.name}">Descargar</a></div>`;
+  return html`<div class="par">${p.comparte && html`<button class="btn" data-a="compartir" data-id="${d.id}">Enviar al cliente</button>`}<a class="btn ${p.comparte ? 'claro' : ''}" href="${p.url}" download="${p.archivo.name}">Descargar</a></div>`;
 }
 
 // ---------- Cargas ----------
@@ -274,6 +315,13 @@ async function cargaDocs(sigue) {
 }
 const cargaLista = async k => { const r = await pide(k === 'clientes' ? 'clientes' : 'items', { limite: 200 }); if (r) S[k] = r; return S[k] || []; };
 const C = {
+  async emitir() {   // sin aviso si falla: solo son atajos
+    if (!S.yo.conectado) return;
+    const s = S, r = await api('recientes');
+    if (S !== s || !r.ok) return;
+    S.recientes = r.data; for (const x of r.data) S.ficha[x.id] = x;
+    const q = $('#quien'); if (q) q.innerHTML = val(vQuien());
+  },
   inicio() { cargaResumen().then(() => S.yo && V.inicio()); pide('documentos', { limite: 5 }).then(r => { if (r) { S.ultimos = r; V.inicio(); } }); },
   documentos: () => cargaDocs(),
   caja() {
@@ -305,7 +353,8 @@ async function envia() {
   if (!d && r.error === 'sesion') return;   // el envío queda guardado: se retoma al entrar de nuevo
   S.envio = null; guarda(mio('envio'), null);
   if (d && !['error', 'revisar', 'rechazado'].includes(d.estado)) {
-    S.hecho = d; S.borrador = vacio(); guardaBorrador(); S.docs = S.ultimos = null; V.emitir();
+    const b = S.borrador; if (!b.detallado) guarda(mio('rapido'), { tipo: b.tipo, detalle: b.detalle.trim(), iva: b.iva });
+    S.hecho = d; S.borrador = vacio(); guardaBorrador(); S.docs = S.ultimos = null; V.emitir(); C.emitir();   // el cliente recién facturado queda a mano
     if (d.folio) bajaPdf(d);
   } else { V.emitir(); avisa(r.mensaje || motivo(d), true); }
 }
@@ -377,7 +426,15 @@ function hojaDoc(d) {
       ${d.vence && html`<div><dt>Vence</dt><dd>${dia(d.vence)}</dd></div>`}${d.neto > 0 && html`<div><dt>Neto</dt><dd>${pesos(d.neto)}</dd></div>`}${d.exento > 0 && html`<div><dt>Exento</dt><dd>${pesos(d.exento)}</dd></div>`}<div><dt>IVA</dt><dd>${pesos(d.iva)}</dd></div><div class="total"><dt>Total</dt><dd>${pesos(d.total)}</dd></div></dl>
     ${debe(d) && html`<button class="btn" data-a="pagar" data-id="${d.id}">Ya me pagaron</button>${S.yo.ambiente === 'produccion' && fono(d.telefono) && html`<a class="btn claro" target="_blank" rel="noopener" href="https://wa.me/${fono(d.telefono)}?text=${encodeURIComponent(`Hola, te escribimos de ${S.yo.negocio}. Tienes pendiente la ${nombreDoc(d).toLowerCase().replace('n°', 'N°')} por ${pesos(d.total)}${d.vence ? (d.vence < hoy() ? ', que venció el ' : ', que vence el ') + fechaTxt(d.vence) : ''}. ¿Nos confirmas el pago?`)}">Cobrar por WhatsApp</a>`}`}
     ${d.folio && html`<div id="pdf-${d.id}">${vPdf(d)}</div>`}
+    ${d.repetible && html`<button class="btn claro" data-a="repetir" data-id="${d.id}">Repetir</button>`}
     ${admin() && d.tipo_dte !== 61 && d.folio && viva(d) && !d.anulado && html`<button class="btn peligro" data-a="anular" data-id="${d.id}">Anular</button>`}`);
+}
+function hojaRevisa() {
+  const b = S.borrador, c = b.cliente, l = lineasDe(b), t = totales(b.tipo, l);
+  abre('Revisa antes de emitir', html`<dl class="datos"><div><dt>Cliente</dt><dd>${c.razon_social}</dd></div><div><dt>RUT</dt><dd>${rutTxt(c.rut)}</dd></div><div><dt>Detalle</dt><dd>${l[0].nombre}${l.length > 1 && ` y ${l.length - 1} más`}</dd></div><div><dt>IVA</dt><dd>${pesos(t.iva)}</dd></div><div class="total"><dt>Total</dt><dd>${pesos(t.total)}</dd></div></dl>
+    <div class="segmento" role="group" aria-label="Condición de pago">${[['contado', 'Ya pagó'], ['credito', 'Paga después']].map(([k, x]) => html`<button data-a="condicion" data-k="${k}" aria-pressed="${String(b.condicion === k)}">${x}</button>`)}</div>
+    ${b.condicion === 'credito' && html`<label>Vence el<input type="date" id="vence" value="${b.vence}" min="${hoy()}"></label>`}
+    <p class="nota">Una factura emitida no se borra. Si hay un error, se anula con una nota de crédito.</p><button class="btn" data-a="confirmar">Emitir factura</button>`);
 }
 const documento = id => (S.docs || []).concat(S.ultimos || []).find(d => d.id === id);
 
@@ -389,8 +446,29 @@ const A = {
   filtro(x) { S.filtro = x.k; S.docs = null; V.documentos(); cargaDocs(); },
   masDocs: (x, b) => ocupa(b, () => cargaDocs(true)),
   doc(x) { const d = documento(x.id); if (d) hojaDoc(d); },
-  tipo(x) { S.borrador.tipo = x.k; if (x.k === 'boleta') S.borrador.condicion = 'contado'; guardaBorrador(); V.emitir(); },
-  condicion(x) { S.borrador.condicion = x.k; if (S.borrador.vence < hoy()) S.borrador.vence = sumaDias(hoy(), 30); guardaBorrador(); V.emitir(); },
+  tipo(x) {
+    const b = S.borrador; b.tipo = x.k;
+    if (x.k === 'boleta') { b.condicion = 'contado'; b.iva = ivaRapido(b); }
+    const u = lee(mio('rapido')); if (u && u.tipo !== x.k && u.detalle === b.detalle) b.detalle = '';   // el detalle recordado era del otro tipo
+    guardaBorrador(); V.emitir();
+  },
+  tecla(x) {
+    const m = String(S.borrador.monto || ''), n = Number(x.k === 'b' ? m.slice(0, -1) : m + x.k);
+    if (n <= MAX_MONTO) ponMonto(n);
+  },
+  detallar() {
+    const b = S.borrador; b.lineas = lineasDe(b); b.detallado = true; b.monto = 0;
+    guardaBorrador(); V.emitir(); window.scrollTo(0, 0); if (!b.lineas.length) selector('productos');
+  },
+  teclado() { const b = S.borrador; b.lineas = []; b.detallado = false; guardaBorrador(); V.emitir(); },
+  repetir: (x, b) => ocupa(b, async () => {
+    const r = await pide('repetir', { id: x.id }); if (!r) return;
+    const l = r.lineas, una = l.length === 1 && l[0].cantidad === 1 && Number.isInteger(l[0].precio) && !(r.tipo === 'boleta' && ivaDe(l[0]) === 'mas');
+    S.borrador = { ...vacio(), detalle: '', iva: 'con', tipo: r.tipo, cliente: r.cliente, condicion: r.condicion, ...(una ? { monto: l[0].precio, detalle: l[0].nombre, iva: ivaDe(l[0]) } : { detallado: true, lineas: l }) };
+    S.hecho = null; guardaBorrador(); cierra();
+    if (x.revisa) { V.emitir(); A.emitir(); } else ir('emitir');
+  }),
+  condicion(x) { S.borrador.condicion = x.k; if (S.borrador.vence < hoy()) S.borrador.vence = sumaDias(hoy(), 30); guardaBorrador(); hojaRevisa(); },
   elegirCliente: () => selector('clientes'),
   sinCliente() { S.borrador.cliente = null; guardaBorrador(); V.emitir(); },
   nuevoCliente: () => hojaCliente(null, true),
@@ -402,22 +480,22 @@ const A = {
     const f = S.ficha[x.id]; if (!f) return;
     if (x.k === 'productos') return hojaLinea(null, { item_id: f.id, nombre: f.nombre, precio: Number(f.precio), cantidad: 1, incluye_iva: f.incluye_iva, afecto: f.afecto });
     if (S.borrador.tipo === 'factura' && !(f.giro && f.direccion && f.comuna)) { hojaCliente(f, true); return avisa('Para la factura faltan datos de este cliente.', true); }
-    S.borrador.cliente = f; guardaBorrador(); cierra(); V.emitir();
+    const { ultima, ...c } = f; S.borrador.cliente = c; guardaBorrador(); cierra(); V.emitir();
   },
   emitir() {
     const b = S.borrador, c = b.cliente;
     if (b.tipo === 'factura' && !c) return selector('clientes');
     if (b.tipo === 'factura' && !(c.giro && c.direccion && c.comuna)) { hojaCliente(c, true); return avisa('Para la factura faltan datos de este cliente.', true); }
     if (b.tipo === 'boleta') return A.confirmar();
-    const t = totales(b.tipo, b.lineas);
-    abre('Revisa antes de emitir', html`<dl class="datos"><div><dt>Cliente</dt><dd>${c.razon_social}</dd></div><div><dt>RUT</dt><dd>${rutTxt(c.rut)}</dd></div><div><dt>Pago</dt><dd>${b.condicion === 'credito' ? 'Vence: ' + dia(b.vence) : 'Ya pagó'}</dd></div><div class="total"><dt>Total</dt><dd>${pesos(t.total)}</dd></div></dl>
-      <p class="nota">Una factura emitida no se borra. Si hay un error, se anula con una nota de crédito.</p><button class="btn" data-a="confirmar">Emitir factura</button>`);
+    if (!b.detallado && !b.detalle.trim()) { $('#detalle').focus(); return avisa('Escribe qué vendiste: va impreso en la factura.', true); }
+    if (b.vence < hoy()) b.vence = sumaDias(hoy(), 30);
+    hojaRevisa();
   },
   confirmar() {
     if (S.envio) return;
-    const b = S.borrador; cierra();
-    S.envio = { total: totales(b.tipo, b.lineas).total, datos: { clave: crypto.randomUUID(), tipo: b.tipo, cliente_id: b.cliente && b.cliente.id, condicion: b.condicion, vence: b.condicion === 'credito' ? b.vence : null,
-      items: b.lineas.map(l => ({ item_id: l.item_id || null, nombre: l.nombre, precio: l.precio, cantidad: l.cantidad, incluye_iva: l.incluye_iva, afecto: l.afecto })) } };
+    const b = S.borrador, l = lineasDe(b); if (!l.length) return; cierra();
+    S.envio = { total: totales(b.tipo, l).total, datos: { clave: crypto.randomUUID(), tipo: b.tipo, cliente_id: b.cliente && b.cliente.id, condicion: b.condicion, vence: b.condicion === 'credito' ? b.vence : null,
+      items: l.map(l => ({ item_id: l.item_id || null, nombre: l.nombre, precio: l.precio, cantidad: l.cantidad, incluye_iva: l.incluye_iva, afecto: l.afecto })) } };
     envia();
   },
   reintentar: () => envia(),
@@ -564,6 +642,9 @@ document.addEventListener('input', e => {
   if (i.name === 'precio' || i.name === 'monto') {   // miles mientras escribe, solo con el cursor al final
     if (i.selectionStart === i.value.length && /^[\d.]+$/.test(i.value)) i.value = miles(i.value.replace(/\./g, '') || 0);
   }
+  if (i.id === 'monto') { const n = Number(i.value.replace(/\D/g, '')); ponMonto(n <= MAX_MONTO ? n : S.borrador.monto); }
+  if (i.id === 'detalle') { S.borrador.detalle = i.value; guardaBorrador(); }
+  if (i.id === 'iva') { S.borrador.iva = i.value; guardaBorrador(); pintaMonto(); }
   if (i.id === 'vence' && i.value) { S.borrador.vence = i.value; guardaBorrador(); }
 });
 document.addEventListener('change', async e => {
@@ -589,7 +670,7 @@ async function entra() {
     if (r.error !== 'sesion') $('#app').innerHTML = html`<div class="espera"><img src="logo.png" alt="Autix" width="160" height="32"><p>${r.mensaje}</p><button class="btn" data-a="abrir">Reintentar</button></div>`;
     return;
   }
-  S.yo = r.data; S.borrador = { ...vacio(), ...lee(mio('borrador')) }; S.envio = lee(mio('envio'));
+  S.yo = r.data; const b = lee(mio('borrador')); S.borrador = { ...vacio(), ...b, ...(b && b.lineas.length && { detallado: true }) }; S.envio = lee(mio('envio'));
   if (S.envio) { S.envio.incierto = true; if (vista() !== 'emitir') location.hash = 'emitir'; }
   pinta();
   if (S.envio) envia();
