@@ -30,7 +30,7 @@
         0
       ],
       "parameters": {
-        "jsCode": "const e = $input.first().json, b = e.body || {};\nconst o = String((e.headers || {}).origin || '');\nconst datos = b.datos && typeof b.datos === 'object' && !Array.isArray(b.datos) ? b.datos : {};\nreturn [{ json: {\n  accion: typeof b.accion === 'string' ? b.accion.slice(0, 40) : '',\n  datos: JSON.stringify(datos).slice(0, 4000).replace(/\\u0000/g, ''),\n  // Mercado Pago devuelve al comprador a esta dirección: solo sitios de Autix.\n  origen: /^https:\\/\\/([a-z0-9-]+\\.)*(autix\\.pro|fa2cjf\\.easypanel\\.host)$/.test(o) ? o : '',\n} }];"
+        "jsCode": "const e = $input.first().json, b = e.body || {};\nconst o = String((e.headers || {}).origin || '');\nconst datos = b.datos && typeof b.datos === 'object' && !Array.isArray(b.datos) ? b.datos : {};\nreturn [{ json: {\n  accion: typeof b.accion === 'string' ? b.accion.slice(0, 40) : '',\n  datos: JSON.stringify(datos).slice(0, 4000).replace(/\\\\u0000/g, ''),\n  // Mercado Pago devuelve al comprador a esta dirección: solo sitios de Autix.\n  origen: /^https:\\/\\/([a-z0-9-]+\\.)*(autix\\.pro|fa2cjf\\.easypanel\\.host)$/.test(o) ? o : '',\n} }];"
       }
     },
     {

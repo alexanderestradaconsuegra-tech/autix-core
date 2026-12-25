@@ -83,7 +83,7 @@ const o = String((e.headers || {}).origin || '');
 const datos = b.datos && typeof b.datos === 'object' && !Array.isArray(b.datos) ? b.datos : {};
 return [{ json: {
   accion: typeof b.accion === 'string' ? b.accion.slice(0, 40) : '',
-  datos: JSON.stringify(datos).slice(0, 4000).replace(/\u0000/g, ''),
+  datos: JSON.stringify(datos).slice(0, 4000).replace(/\\u0000/g, ''),
   // Mercado Pago devuelve al comprador a esta dirección: solo sitios de Autix.
   origen: /^https:\/\/([a-z0-9-]+\.)*(autix\.pro|fa2cjf\.easypanel\.host)$/.test(o) ? o : '',
 } }];"""}),
